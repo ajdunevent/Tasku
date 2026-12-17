@@ -1,0 +1,414 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="@gettext_package@">
+  <schema id="@app_id@" path="/net/dunevent/Tasku/">
+    <key name="window-width" type="i">
+      <default>720</default>
+      <summary>Window width</summary>
+    </key>
+    <key name="window-height" type="i">
+      <default>720</default>
+      <summary>Window height</summary>
+    </key>
+    <key name="is-maximized" type="b">
+      <default>false</default>
+      <summary>Window maximized state</summary>
+    </key>
+    <key name="last-view" type="s">
+      <default>"my-tasks"</default>
+      <summary>The view opened at start</summary>
+      <description>my-tasks, today, recent, list:ID or tag:ID.</description>
+    </key>
+    <key name="sort-mode" type="s">
+      <choices>
+        <choice value="smart"/>
+        <choice value="due"/>
+        <choice value="start"/>
+        <choice value="priority"/>
+        <choice value="title"/>
+        <choice value="modified"/>
+        <choice value="created"/>
+        <choice value="manual"/>
+      </choices>
+      <default>"due"</default>
+      <summary>Task order</summary>
+    </key>
+    <key name="sort-ascending" type="b">
+      <default>true</default>
+      <summary>Ascending task order</summary>
+    </key>
+    <key name="group-mode" type="s">
+      <choices>
+        <choice value="none"/>
+        <choice value="due"/>
+        <choice value="start"/>
+        <choice value="priority"/>
+        <choice value="list"/>
+        <choice value="modified"/>
+        <choice value="created"/>
+      </choices>
+      <default>"due"</default>
+      <summary>Task grouping</summary>
+    </key>
+    <key name="subtask-sort" type="s">
+      <choices>
+        <choice value="manual"/>
+        <choice value="smart"/>
+        <choice value="due"/>
+        <choice value="start"/>
+        <choice value="priority"/>
+        <choice value="title"/>
+        <choice value="modified"/>
+        <choice value="created"/>
+      </choices>
+      <default>"manual"</default>
+      <summary>Subtask order</summary>
+    </key>
+    <key name="subtask-ascending" type="b">
+      <default>true</default>
+      <summary>Subtasks in ascending order</summary>
+    </key>
+    <key name="completed-sort" type="s">
+      <choices>
+        <choice value="completed"/>
+        <choice value="smart"/>
+        <choice value="due"/>
+        <choice value="start"/>
+        <choice value="priority"/>
+        <choice value="title"/>
+        <choice value="modified"/>
+        <choice value="created"/>
+      </choices>
+      <default>"completed"</default>
+      <summary>Completed task order</summary>
+    </key>
+    <key name="completed-ascending" type="b">
+      <default>true</default>
+      <summary>Completed tasks in ascending order</summary>
+    </key>
+    <key name="show-completed-subtasks" type="b">
+      <default>true</default>
+      <summary>Show completed subtasks</summary>
+    </key>
+    <key name="completed-at-bottom" type="b">
+      <default>true</default>
+      <summary>Move completed tasks to the bottom</summary>
+    </key>
+    <key name="show-completed" type="b">
+      <default>true</default>
+      <summary>Show completed tasks</summary>
+    </key>
+            <key name="default-due" type="s">
+      <choices>
+        <choice value="none"/>
+        <choice value="today"/>
+        <choice value="tomorrow"/>
+        <choice value="day-after"/>
+        <choice value="next-week"/>
+        <choice value="two-weeks"/>
+      </choices>
+      <default>"none"</default>
+      <summary>Due date of new tasks</summary>
+    </key>
+    <key name="default-start" type="s">
+      <choices>
+        <choice value="none"/>
+        <choice value="due-date"/>
+        <choice value="due-time"/>
+        <choice value="day-before"/>
+        <choice value="week-before"/>
+      </choices>
+      <default>"none"</default>
+      <summary>Start date of new tasks, relative to the due date</summary>
+    </key>
+    <key name="default-repeat-from" type="s">
+      <choices>
+        <choice value="due"/>
+        <choice value="completion"/>
+      </choices>
+      <default>"due"</default>
+      <summary>What new repeating tasks repeat from</summary>
+    </key>
+    <key name="default-location-reminder" type="s">
+      <choices>
+        <choice value="arrival"/>
+        <choice value="departure"/>
+        <choice value="both"/>
+      </choices>
+      <default>"arrival"</default>
+      <summary>When a new location reminder fires</summary>
+    </key>
+    <key name="date-morning" type="i">
+      <range min="0" max="1439"/>
+      <default>540</default>
+      <summary>Morning, in minutes after midnight</summary>
+    </key>
+    <key name="date-afternoon" type="i">
+      <range min="0" max="1439"/>
+      <default>780</default>
+      <summary>Afternoon, in minutes after midnight</summary>
+    </key>
+    <key name="date-evening" type="i">
+      <range min="0" max="1439"/>
+      <default>1020</default>
+      <summary>Evening, in minutes after midnight</summary>
+    </key>
+    <key name="date-night" type="i">
+      <range min="0" max="1439"/>
+      <default>1200</default>
+      <summary>Night, in minutes after midnight</summary>
+    </key>
+    <key name="full-dates" type="b">
+      <default>false</default>
+      <summary>Always show full dates</summary>
+    </key>
+    <key name="editor-order" type="as">
+      <default>[]</default>
+      <summary>Order of the task editor's parts, by key</summary>
+    </key>
+    <key name="editor-hidden" type="as">
+      <default>["comments"]</default>
+      <summary>Task editor parts that are not shown</summary>
+    </key>
+    <key name="editor-links" type="b">
+      <default>false</default>
+      <summary>Make links in task notes tappable</summary>
+    </key>
+    <key name="multiline-title" type="b">
+      <default>false</default>
+      <summary>Let Enter add line breaks to task titles</summary>
+    </key>
+    <key name="show-notes" type="b">
+      <default>true</default>
+      <summary>Show the start of each task's notes in the list</summary>
+    </key>
+    <key name="full-notes" type="b">
+      <default>false</default>
+      <summary>Show all of each task's notes in the list</summary>
+    </key>
+    <key name="full-titles" type="b">
+      <default>false</default>
+      <summary>Show task titles in full instead of one line</summary>
+    </key>
+    <key name="show-subtask-chips" type="b">
+      <default>true</default>
+      <summary>Show how many subtasks a collapsed task has</summary>
+    </key>
+    <key name="show-start-chips" type="b">
+      <default>true</default>
+      <summary>Show start dates under tasks</summary>
+    </key>
+    <key name="show-list-chips" type="b">
+      <default>true</default>
+      <summary>Show lists under tasks</summary>
+    </key>
+    <key name="show-tag-chips" type="b">
+      <default>true</default>
+      <summary>Show tags under tasks</summary>
+    </key>
+    <key name="show-place-chips" type="b">
+      <default>true</default>
+      <summary>Show places under tasks</summary>
+    </key>
+    <key name="text-size" type="s">
+      <choices>
+        <choice value="small"/>
+        <choice value="default"/>
+        <choice value="large"/>
+        <choice value="larger"/>
+      </choices>
+      <default>"default"</default>
+      <summary>Text size in the task list</summary>
+    </key>
+    <key name="row-spacing" type="s">
+      <choices>
+        <choice value="compact"/>
+        <choice value="default"/>
+        <choice value="comfortable"/>
+      </choices>
+      <default>"default"</default>
+      <summary>Space around each task in the list</summary>
+    </key>
+    <key name="list-links" type="b">
+      <default>false</default>
+      <summary>Make links in the task list tappable</summary>
+    </key>
+    <key name="chip-appearance" type="s">
+      <choices>
+        <choice value="text-and-icon"/>
+        <choice value="text"/>
+        <choice value="icon"/>
+      </choices>
+      <default>"text-and-icon"</default>
+      <summary>How lists, tags, and places show under each task</summary>
+    </key>
+    <key name="color-scheme" type="s">
+      <choices>
+        <choice value="system"/>
+        <choice value="light"/>
+        <choice value="dark"/>
+      </choices>
+      <default>"system"</default>
+      <summary>Light or dark style</summary>
+    </key>
+    <key name="accent" type="s">
+      <default>"system"</default>
+      <summary>Accent color: "system", or a libadwaita accent name such as "teal"</summary>
+    </key>
+    <key name="launch-view" type="s">
+      <default>"my-tasks"</default>
+      <summary>The view to open at launch when not opening the last one</summary>
+    </key>
+    <key name="default-tags" type="as">
+      <default>[]</default>
+      <summary>Tags for new tasks</summary>
+    </key>
+    <key name="default-place" type="x">
+      <default>0</default>
+      <summary>Place for new tasks, or 0 for none</summary>
+    </key>
+    <key name="default-repeat" type="s">
+      <default>""</default>
+      <summary>Repeat rule for new tasks, or empty for none</summary>
+    </key>
+    <key name="open-last-view" type="b">
+      <default>true</default>
+      <summary>Open the last viewed list at launch</summary>
+    </key>
+    <key name="local-account" type="b">
+      <default>true</default>
+      <summary>Whether the On This Device account exists</summary>
+    </key>
+    <key name="show-filters" type="b">
+      <default>true</default>
+      <summary>Show the Filters section in the sidebar</summary>
+    </key>
+    <key name="show-tags" type="b">
+      <default>true</default>
+      <summary>Show the Tags section in the sidebar</summary>
+    </key>
+    <key name="show-places" type="b">
+      <default>true</default>
+      <summary>Show the Places section in the sidebar</summary>
+    </key>
+    <key name="show-today" type="b">
+      <default>true</default>
+      <summary>Show Today in the sidebar</summary>
+    </key>
+    <key name="show-recent" type="b">
+      <default>true</default>
+      <summary>Show Recently Modified in the sidebar</summary>
+    </key>
+    <key name="hide-unused-tags" type="b">
+      <default>false</default>
+      <summary>Hide tags no open task has</summary>
+    </key>
+    <key name="hide-unused-places" type="b">
+      <default>false</default>
+      <summary>Hide places no open task has</summary>
+    </key>
+    <key name="collapsed-sections" type="as">
+      <default>[]</default>
+      <summary>Sidebar sections shown collapsed</summary>
+    </key>
+    <key name="show-hidden" type="b">
+      <default>true</default>
+      <summary>Show tasks whose start date has not arrived</summary>
+    </key>
+    <key name="completed-expanded" type="b">
+      <default>false</default>
+      <summary>Completed section expanded</summary>
+    </key>
+    <key name="new-tasks-at-top" type="b">
+      <default>true</default>
+      <summary>Add new tasks to the top of manually ordered lists</summary>
+    </key>
+    <key name="default-list" type="x">
+      <default>0</default>
+      <summary>List for new tasks</summary>
+      <description>0 uses the first list.</description>
+    </key>
+    <key name="default-priority" type="s">
+      <choices>
+        <choice value="high"/>
+        <choice value="medium"/>
+        <choice value="low"/>
+        <choice value="none"/>
+      </choices>
+      <default>"low"</default>
+      <summary>Priority for new tasks</summary>
+    </key>
+    <key name="remind-at-start" type="b">
+      <default>true</default>
+      <summary>New tasks remind at their start</summary>
+    </key>
+    <key name="remind-when-due" type="b">
+      <default>true</default>
+      <summary>New tasks remind when due</summary>
+    </key>
+    <key name="remind-when-overdue" type="b">
+      <default>true</default>
+      <summary>New tasks remind daily while overdue</summary>
+    </key>
+    <key name="default-reminder-time" type="i">
+      <range min="0" max="1439"/>
+      <default>1080</default>
+      <summary>Reminder time for dates without a time</summary>
+      <description>Minutes after midnight.</description>
+    </key>
+    <key name="snooze-minutes" type="i">
+      <range min="1" max="1440"/>
+      <default>15</default>
+      <summary>Snooze length in minutes</summary>
+    </key>
+    <key name="persistent-reminders" type="b">
+      <default>true</default>
+      <summary>Keep reminders until they are handled</summary>
+    </key>
+    <key name="markdown" type="b">
+      <default>false</default>
+      <summary>Format titles and notes written in Markdown</summary>
+    </key>
+    <key name="completion-sound" type="b">
+      <default>true</default>
+      <summary>Play a sound when a task is completed</summary>
+    </key>
+    <key name="speak-reminders" type="b">
+      <default>false</default>
+      <summary>Read reminders aloud</summary>
+    </key>
+    <key name="group-reminders-at" type="i">
+      <range min="0" max="20"/>
+      <default>4</default>
+      <summary>Reminders shown as one notification at this many</summary>
+      <description>0 never groups them.</description>
+    </key>
+    <key name="wake-for-reminders" type="b">
+      <default>true</default>
+      <summary>Wake the device from suspend for reminders</summary>
+    </key>
+    <key name="quiet-hours" type="b">
+      <default>false</default>
+      <summary>Hold reminders during quiet hours</summary>
+    </key>
+    <key name="quiet-hours-start" type="i">
+      <range min="0" max="1439"/>
+      <default>1320</default>
+      <summary>Quiet hours start, in minutes after midnight</summary>
+    </key>
+    <key name="quiet-hours-end" type="i">
+      <range min="0" max="1439"/>
+      <default>600</default>
+      <summary>Quiet hours end, in minutes after midnight</summary>
+    </key>
+    <key name="sync-interval" type="i">
+      <range min="0" max="1440"/>
+      <default>60</default>
+      <summary>Minutes between syncs</summary>
+      <description>0 syncs only after changes and when Tasku opens.</description>
+    </key>
+    <key name="run-in-background" type="b">
+      <default>true</default>
+      <summary>Keep the reminder service running and start it at login</summary>
+    </key>
+  </schema>
+</schemalist>

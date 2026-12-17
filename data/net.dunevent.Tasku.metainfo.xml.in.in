@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>@app_id@</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only AND Apache-2.0</project_license>
+  <name>Tasku</name>
+  <summary>Keep track of your tasks and reminders</summary>
+  <description>
+    <p>
+      Tasku is a task manager built for Linux phones, modelled on Tasks.org for Android.
+    </p>
+    <ul>
+      <li>Lists, tags and subtasks</li>
+      <li>Due and start dates, priorities and notes</li>
+      <li>Reminders that can wake the phone from suspend, with snooze and quiet hours</li>
+      <li>Repeating tasks, from the due date or from completion</li>
+      <li>My Tasks, Today and Recently Modified views, with sorting and grouping</li>
+    </ul>
+  </description>
+  <url type="homepage">https://dev.dunevent.net/aj/Tasku</url>
+  <url type="bugtracker">https://dev.dunevent.net/aj/Tasku/issues</url>
+  <url type="vcs-browser">https://dev.dunevent.net/aj/Tasku</url>
+  <url type="donation">https://dunevent.net/donate</url>
+  <update_contact>aj@dunevent.net</update_contact>
+  <developer id="net.dunevent">
+    <name translate="no">Tasku contributors</name>
+  </developer>
+  <launchable type="desktop-id">@app_id@.desktop</launchable>
+  <translation type="gettext">@gettext_package@</translation>
+  <content_rating type="oars-1.1"/>
+  <branding>
+    <color type="primary" scheme_preference="light">#a6d8ff</color>
+    <color type="primary" scheme_preference="dark">#1a4f80</color>
+  </branding>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+  <releases>
+    <release version="0.1.0" date="2026-12-16">
+      <description>
+        <p>First development release: local lists, reminders and repeating tasks.</p>
+      </description>
+    </release>
+  </releases>
+</component>

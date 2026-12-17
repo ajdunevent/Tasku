@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/net/dunevent/Tasku/">
+    <file compressed="true" preprocess="xml-stripblanks" alias="ui/window.ui">window.ui</file>
+    <file compressed="true" preprocess="xml-stripblanks" alias="ui/task-page.ui">task-page.ui</file>
+    <file compressed="true" preprocess="xml-stripblanks" alias="ui/preferences-dialog.ui">preferences-dialog.ui</file>
+    <file compressed="true">style.css</file>
+    <file compressed="true" alias="icons.tsv">../fonts/icons.tsv</file>
+    <file compressed="true" preprocess="xml-stripblanks" alias="icons/scalable/actions/tasku-tag-symbolic.svg">../icons/actions/tasku-tag-symbolic.svg</file>
+    <file compressed="true" preprocess="xml-stripblanks" alias="icons/scalable/actions/tasku-filter-symbolic.svg">../icons/actions/tasku-filter-symbolic.svg</file>
+    <file compressed="true" preprocess="xml-stripblanks" alias="icons/scalable/actions/tasku-timer-symbolic.svg">../icons/actions/tasku-timer-symbolic.svg</file>
+  </gresource>
+</gresources>

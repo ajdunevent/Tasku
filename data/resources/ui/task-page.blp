@@ -1,0 +1,270 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.NavigationPage page {
+  title: _("Task");
+  tag: "task";
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      [end]
+      MenuButton {
+        icon-name: "view-more-symbolic";
+        tooltip-text: _("Task Menu");
+        menu-model: task_menu;
+      }
+    }
+
+    content: ScrolledWindow {
+      hscrollbar-policy: never;
+
+      child: Adw.Clamp {
+        maximum-size: 640;
+
+        child: Box sections {
+          orientation: vertical;
+          spacing: 18;
+          margin-top: 12;
+          margin-bottom: 24;
+          margin-start: 12;
+          margin-end: 12;
+
+          Box {
+            spacing: 12;
+
+            CheckButton done_check {
+              valign: center;
+              tooltip-text: _("Completed");
+
+              styles [
+                "task-check",
+              ]
+            }
+
+            Overlay {
+              hexpand: true;
+
+              TextView title_view {
+                wrap-mode: word_char;
+                accepts-tab: false;
+
+                accessibility {
+                  label: _("Task title");
+                }
+
+                styles [
+                  "title-entry",
+                  "title-view",
+                ]
+              }
+
+              [overlay]
+              Label title_placeholder {
+                label: _("Task title");
+                xalign: 0;
+                valign: start;
+                can-target: false;
+
+                styles [
+                  "title-entry",
+                  "title-placeholder",
+                ]
+              }
+            }
+          }
+
+          Adw.PreferencesGroup details_group {
+            Adw.ActionRow due_row {
+              title: _("Due Date");
+              activatable: true;
+
+              [prefix]
+              Image {
+                icon-name: "x-office-calendar-symbolic";
+              }
+
+              [suffix]
+              Button due_clear {
+                icon-name: "edit-clear-symbolic";
+                valign: center;
+                tooltip-text: _("Remove Due Date");
+
+                styles [
+                  "flat",
+                ]
+              }
+            }
+
+            Adw.ActionRow start_row {
+              title: _("Start Date");
+              activatable: true;
+
+              [prefix]
+              Image {
+                icon-name: "task-due-symbolic";
+              }
+
+              [suffix]
+              Button start_clear {
+                icon-name: "edit-clear-symbolic";
+                valign: center;
+                tooltip-text: _("Remove Start Date");
+
+                styles [
+                  "flat",
+                ]
+              }
+            }
+
+            Adw.ActionRow priority_row {
+              title: _("Priority");
+
+              [prefix]
+              Image {
+                icon-name: "starred-symbolic";
+              }
+
+              [suffix]
+              Box priority_box {
+                spacing: 6;
+                valign: center;
+              }
+            }
+
+            Adw.ActionRow repeat_row {
+              title: _("Repeat");
+              activatable: true;
+
+              [prefix]
+              Image {
+                icon-name: "media-playlist-repeat-symbolic";
+              }
+
+              [suffix]
+              Image {
+                icon-name: "go-next-symbolic";
+              }
+            }
+
+            Adw.ComboRow list_row {
+              title: _("List");
+
+              [prefix]
+              Image {
+                icon-name: "view-list-bullet-symbolic";
+              }
+            }
+
+            Adw.ActionRow tags_row {
+              title: _("Tags");
+              activatable: true;
+
+              [prefix]
+              Image {
+                icon-name: "tasku-tag-symbolic";
+              }
+
+              [suffix]
+              Image {
+                icon-name: "go-next-symbolic";
+              }
+            }
+          }
+
+          Adw.PreferencesGroup reminders_group {
+            title: _("Reminders");
+
+            header-suffix: Button add_reminder {
+              icon-name: "list-add-symbolic";
+              tooltip-text: _("Add Reminder");
+
+              styles [
+                "flat",
+              ]
+            };
+          }
+
+          Adw.PreferencesGroup notes_group {
+            title: _("Notes");
+
+            Frame {
+              child: TextView notes_view {
+                wrap-mode: word_char;
+                top-margin: 12;
+                bottom-margin: 12;
+                left-margin: 12;
+                right-margin: 12;
+                height-request: 96;
+
+                styles [
+                  "notes",
+                ]
+              };
+
+              styles [
+                "notes-frame",
+              ]
+            }
+          }
+
+          Adw.PreferencesGroup subtasks_group {
+            title: _("Subtasks");
+
+            Adw.EntryRow add_subtask {
+              title: _("Add subtask");
+              show-apply-button: true;
+            }
+          }
+
+          Adw.PreferencesGroup time_group {
+            title: _("Time");
+          }
+
+          Adw.PreferencesGroup comments_group {
+            title: _("Comments");
+          }
+
+          Adw.PreferencesGroup attachments_group {
+            title: _("Attachments");
+
+            header-suffix: Button add_attachment {
+              icon-name: "list-add-symbolic";
+              tooltip-text: _("Attach Files");
+
+              styles [
+                "flat",
+              ]
+            };
+          }
+
+          Label info_label {
+            xalign: 0;
+            wrap: true;
+
+            styles [
+              "dim-label",
+              "caption",
+            ]
+          }
+        };
+      };
+    };
+  };
+}
+
+menu task_menu {
+  section {
+    item {
+      label: _("_Delete Task");
+      action: "task.delete";
+    }
+  }
+
+  section {
+    item {
+      label: _("_Editor Layout…");
+      action: "win.customize-editor";
+    }
+  }
+}

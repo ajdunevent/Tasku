@@ -1,0 +1,402 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesDialog dialog {
+  Adw.PreferencesPage {
+    title: _("General");
+    icon-name: "view-list-bullet-symbolic";
+
+    Adw.PreferencesGroup {
+      title: _("Background");
+
+      Adw.SwitchRow background_row {
+        title: _("Run in Background");
+        subtitle: _("Reminders arrive while Tasku is closed, and after login");
+      }
+    }
+
+    Adw.PreferencesGroup {
+      title: _("Sidebar");
+
+      Adw.SwitchRow show_today_row {
+        title: _("Today");
+      }
+
+      Adw.SwitchRow show_recent_row {
+        title: _("Recently Modified");
+      }
+
+      Adw.SwitchRow show_filters_row {
+        title: _("Filters");
+      }
+
+      Adw.ActionRow rearrange_filters_row {
+        title: _("Rearrange Filters");
+        activatable: true;
+
+        [suffix]
+        Image {
+          icon-name: "go-next-symbolic";
+        }
+
+        styles [
+          "nested-setting",
+        ]
+      }
+
+      Adw.SwitchRow show_places_row {
+        title: _("Places");
+      }
+
+      Adw.SwitchRow hide_places_row {
+        title: _("Hide Unused Places");
+        subtitle: _("Places no open task has");
+
+        styles [
+          "nested-setting",
+        ]
+      }
+
+      Adw.ActionRow rearrange_places_row {
+        title: _("Rearrange Places");
+        activatable: true;
+
+        [suffix]
+        Image {
+          icon-name: "go-next-symbolic";
+        }
+
+        styles [
+          "nested-setting",
+        ]
+      }
+
+      Adw.SwitchRow show_tags_row {
+        title: _("Tags");
+      }
+
+      Adw.SwitchRow hide_tags_row {
+        title: _("Hide Unused Tags");
+        subtitle: _("Tags no open task has");
+
+        styles [
+          "nested-setting",
+        ]
+      }
+
+      Adw.ActionRow rearrange_tags_row {
+        title: _("Rearrange Tags");
+        activatable: true;
+
+        [suffix]
+        Image {
+          icon-name: "go-next-symbolic";
+        }
+
+        styles [
+          "nested-setting",
+        ]
+      }
+    }
+
+    Adw.PreferencesGroup {
+      title: _("New Tasks");
+
+      Adw.ComboRow default_list_row {
+        title: _("List");
+      }
+
+      Adw.ComboRow default_priority_row {
+        title: _("Priority");
+      }
+
+      Adw.ComboRow default_due_row {
+        title: _("Due Date");
+      }
+
+      Adw.ComboRow default_start_row {
+        title: _("Start Date");
+      }
+
+      Adw.ActionRow default_tags_row {
+        title: _("Tags");
+        activatable: true;
+
+        [suffix]
+        Image {
+          icon-name: "go-next-symbolic";
+        }
+      }
+
+      Adw.ComboRow default_place_row {
+        title: _("Location");
+      }
+
+      Adw.ActionRow default_recurrence_row {
+        title: _("Repeat");
+        activatable: true;
+
+        [suffix]
+        Image {
+          icon-name: "go-next-symbolic";
+        }
+      }
+
+      Adw.ComboRow default_repeat_row {
+        title: _("Repeats From");
+      }
+
+      Adw.SwitchRow remind_start_row {
+        title: _("Remind When Started");
+      }
+
+      Adw.SwitchRow remind_due_row {
+        title: _("Remind When Due");
+      }
+
+      Adw.SwitchRow remind_overdue_row {
+        title: _("Remind When Overdue");
+        subtitle: _("Daily for a week");
+      }
+
+      Adw.SwitchRow new_at_top_row {
+        title: _("Add to the Top");
+        subtitle: _("In lists sorted by hand");
+      }
+    }
+
+    Adw.PreferencesGroup {
+      title: _("Appearance");
+
+      Adw.ComboRow style_row {
+        title: _("Style");
+      }
+
+      Adw.ComboRow accent_row {
+        title: _("Accent Color");
+      }
+
+      Adw.ComboRow launch_row {
+        title: _("At Launch, Open");
+      }
+
+      Adw.SwitchRow markdown_row {
+        title: _("Markdown");
+        subtitle: _("Format titles and notes, such as **bold** or # headings");
+      }
+
+      Adw.SwitchRow full_dates_row {
+        title: _("Always Show Full Dates");
+        subtitle: _("Instead of “Tomorrow” or a weekday");
+      }
+    }
+
+    Adw.PreferencesGroup {
+      title: _("Task Editor");
+
+      Adw.ActionRow editor_layout_row {
+        title: _("Editor Layout");
+        subtitle: _("Reorder or hide parts of the task editor");
+        activatable: true;
+
+        [suffix]
+        Image {
+          icon-name: "go-next-symbolic";
+        }
+      }
+
+      Adw.SwitchRow multiline_title_row {
+        title: _("Multi-Line Titles");
+        subtitle: _("Enter adds a line break, instead of saving");
+      }
+
+      Adw.SwitchRow editor_links_row {
+        title: _("Tappable Links in Notes");
+      }
+    }
+
+    Adw.PreferencesGroup {
+      title: _("Task List");
+
+      Adw.SwitchRow full_titles_row {
+        title: _("Show Full Titles");
+        subtitle: _("Instead of one line");
+      }
+
+      Adw.SwitchRow show_notes_row {
+        title: _("Show Notes");
+        subtitle: _("The first two lines, under the title");
+      }
+
+      Adw.SwitchRow full_notes_row {
+        title: _("Show Full Notes");
+      }
+
+      Adw.ComboRow chip_row {
+        title: _("Lists, Tags, and Places");
+        subtitle: _("Under each task");
+      }
+
+      Adw.ExpanderRow {
+        title: _("Details Under Each Task");
+
+        Adw.SwitchRow show_subtask_chips_row {
+          title: _("Subtask Count");
+          subtitle: _("For collapsed tasks");
+        }
+
+        Adw.SwitchRow show_start_chips_row {
+          title: _("Start Date");
+        }
+
+        Adw.SwitchRow show_list_chips_row {
+          title: _("List");
+        }
+
+        Adw.SwitchRow show_tag_chips_row {
+          title: _("Tags");
+        }
+
+        Adw.SwitchRow show_place_chips_row {
+          title: _("Location");
+        }
+      }
+
+      Adw.ComboRow text_size_row {
+        title: _("Text Size");
+      }
+
+      Adw.ComboRow row_spacing_row {
+        title: _("Row Spacing");
+      }
+
+      Adw.SwitchRow list_links_row {
+        title: _("Tappable Links");
+        subtitle: _("In task titles and notes");
+      }
+    }
+
+    Adw.PreferencesGroup {
+      title: _("Data");
+
+      Adw.ButtonRow reset_row {
+        title: _("_Reset Settings…");
+        use-underline: true;
+      }
+
+      Adw.ButtonRow delete_all_row {
+        title: _("_Delete All Data…");
+        use-underline: true;
+
+        styles [
+          "destructive-action",
+        ]
+      }
+    }
+  }
+
+  Adw.PreferencesPage {
+    title: _("Reminders");
+    icon-name: "alarm-symbolic";
+
+    Adw.PreferencesGroup {
+      Adw.ActionRow default_time_row {
+        title: _("Reminder Time");
+        subtitle: _("For dates without a time");
+      }
+
+      Adw.SwitchRow wake_row {
+        title: _("Wake the Device");
+        subtitle: _("Leave suspend for reminders. Needs the waked service.");
+      }
+
+      Adw.ComboRow location_default_row {
+        title: _("Location Reminders");
+        subtitle: _("For a new place");
+      }
+
+      Adw.SpinRow snooze_row {
+        title: _("Snooze Length");
+        subtitle: _("Minutes");
+
+        adjustment: Adjustment {
+          lower: 1;
+          upper: 1440;
+          step-increment: 5;
+          page-increment: 15;
+        };
+      }
+    }
+
+    Adw.PreferencesGroup {
+      title: _("Notifications");
+
+      Adw.SwitchRow persistent_row {
+        title: _("Keep Until Handled");
+        subtitle: _("Notifications can't be swiped away, where the system allows");
+      }
+
+      Adw.SwitchRow completion_sound_row {
+        title: _("Completion Sound");
+        subtitle: _("When a task is completed, unless the phone is quiet or silent");
+      }
+
+      Adw.SwitchRow speak_row {
+        title: _("Read Reminders Aloud");
+        subtitle: _("Not during calls, or when the phone is set to quiet or silent");
+      }
+
+      Adw.SpinRow group_row {
+        title: _("Combine Notifications");
+        subtitle: _("Show reminders as one notification at this many. 0 never combines them.");
+
+        adjustment: Adjustment {
+          lower: 0;
+          upper: 20;
+          step-increment: 1;
+          page-increment: 5;
+        };
+      }
+    }
+
+    Adw.PreferencesGroup {
+      title: _("Date Shortcuts");
+      description: _("Times used by snooze choices");
+
+      Adw.ActionRow morning_row {
+        title: _("Morning");
+      }
+
+      Adw.ActionRow afternoon_row {
+        title: _("Afternoon");
+      }
+
+      Adw.ActionRow evening_row {
+        title: _("Evening");
+      }
+
+      Adw.ActionRow night_row {
+        title: _("Night");
+      }
+    }
+
+    Adw.PreferencesGroup {
+      title: _("Quiet Hours");
+      description: _("Reminders that fall in quiet hours wait until they end");
+
+      Adw.SwitchRow quiet_row {
+        title: _("Quiet Hours");
+      }
+
+      Adw.ActionRow quiet_start_row {
+        title: _("Start");
+        sensitive: bind quiet_row.active;
+      }
+
+      Adw.ActionRow quiet_end_row {
+        title: _("End");
+        sensitive: bind quiet_row.active;
+      }
+    }
+  }
+}

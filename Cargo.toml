@@ -1,0 +1,54 @@
+[package]
+name = "tasku"
+version = "0.1.0"
+authors = ["AJ <aj@dunevent.net>"]
+edition = "2024"
+rust-version = "1.89"
+license = "GPL-3.0-only"
+description = "Mobile-first tasks app for Linux, ported from Tasks.org for Android"
+publish = false
+
+[lib]
+name = "tasku"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tasku"
+path = "src/main.rs"
+
+[[bin]]
+name = "tasku-service"
+path = "src/bin/tasku-service.rs"
+
+[[bin]]
+name = "tasku-sync"
+path = "src/bin/tasku-sync.rs"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[build-dependencies]
+pkg-config = "0.3"
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+gettext-rs = { version = "0.7", features = ["gettext-system"] }
+gio = { version = "0.22", features = ["v2_70"] }
+glib = "0.22"
+glib-unix = "0.22"
+gtk = { package = "gtk4", version = "0.11", features = ["v4_18"] }
+libc = "0.2"
+log = { version = "0.4", features = ["std"] }
+shumate = { package = "libshumate", version = "0.8" }
+pango = { version = "0.22", features = ["v1_56"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+oo7 = { version = "0.7", default-features = false, features = ["native_crypto", "async-std"] }
+quick-xml = "0.42"
+rrule = "0.14"
+rusqlite = "0.44"
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+uuid = { version = "1", features = ["v4"] }

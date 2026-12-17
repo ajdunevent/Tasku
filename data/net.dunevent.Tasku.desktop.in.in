@@ -1,0 +1,18 @@
+[Desktop Entry]
+Name=Tasku
+Comment=Keep track of your tasks and reminders
+Type=Application
+Exec=tasku
+Terminal=false
+Categories=Office;ProjectManagement;GTK;
+Keywords=tasks;to-do;todo;reminders;checklist;
+# Translators: Do NOT translate or transliterate this text (this is an icon file name)!
+Icon=@icon@
+StartupNotify=true
+DBusActivatable=true
+X-Purism-FormFactor=Workstation;Mobile;
+Actions=new-task;
+
+[Desktop Action new-task]
+Name=New Task
+Exec=tasku

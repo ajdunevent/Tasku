@@ -1,0 +1,289 @@
+.task-list {
+  background: none;
+}
+
+.task-list > row {
+  padding: 0;
+}
+
+.task-row {
+  padding: 8px 12px;
+  min-height: 36px;
+}
+
+.task-list.text-small .task-row {
+  font-size: 0.9em;
+}
+
+.task-list.text-large .task-row {
+  font-size: 1.15em;
+}
+
+.task-list.text-larger .task-row {
+  font-size: 1.3em;
+}
+
+.task-list.spacing-compact .task-row {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.task-list.spacing-comfortable .task-row {
+  padding-top: 14px;
+  padding-bottom: 14px;
+}
+
+.task-row .task-title {
+  font-size: 1.05em;
+}
+
+.task-row.completed .task-title {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+.task-row.hidden-task {
+  opacity: 0.6;
+}
+
+.task-row .task-due {
+  font-size: 0.85em;
+  opacity: 0.75;
+}
+
+.task-row .task-due.overdue {
+  color: var(--error-color);
+  opacity: 1;
+}
+
+.task-row .task-notes {
+  font-size: 0.9em;
+  opacity: 0.7;
+}
+
+.task-row .chip {
+  font-size: 0.85em;
+  opacity: 0.75;
+}
+
+.task-row .chip .symbol {
+  font-size: 14px;
+}
+
+.task-row .chip.overdue {
+  color: var(--error-color);
+  opacity: 1;
+}
+
+.group-header {
+  padding: 18px 12px 6px 12px;
+  font-weight: bold;
+  font-size: 0.9em;
+  opacity: 0.7;
+}
+
+.group-header.overdue {
+  color: var(--error-color);
+  opacity: 1;
+}
+
+.completed-header {
+  margin: 12px 6px 0 6px;
+}
+
+.task-check check {
+  min-width: 20px;
+  min-height: 20px;
+  border-radius: 999px;
+}
+
+.task-check.priority-high check {
+  box-shadow: inset 0 0 0 2px var(--red-3);
+}
+
+.task-check.priority-medium check {
+  box-shadow: inset 0 0 0 2px var(--orange-3);
+}
+
+.task-check.priority-low check {
+  box-shadow: inset 0 0 0 2px var(--blue-3);
+}
+
+.task-check.priority-none check {
+  box-shadow: inset 0 0 0 2px var(--light-5);
+}
+
+.task-check.priority-high check:checked {
+  background-color: var(--red-3);
+}
+
+.task-check.priority-medium check:checked {
+  background-color: var(--orange-3);
+}
+
+.task-check.priority-low check:checked {
+  background-color: var(--blue-3);
+}
+
+.task-check.priority-none check:checked {
+  background-color: var(--light-5);
+}
+
+.priority-choice {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  border: 3px solid transparent;
+}
+
+.priority-choice.priority-high {
+  background-color: var(--red-3);
+}
+
+.priority-choice.priority-medium {
+  background-color: var(--orange-3);
+}
+
+.priority-choice.priority-low {
+  background-color: var(--blue-3);
+}
+
+.priority-choice.priority-none {
+  background-color: var(--light-5);
+}
+
+.priority-choice:checked {
+  border-color: var(--window-fg-color);
+}
+
+.color-dot {
+  min-width: 12px;
+  min-height: 12px;
+  border-radius: 999px;
+}
+
+.color-choice {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  border: 3px solid transparent;
+}
+
+.color-choice:checked {
+  border-color: var(--window-fg-color);
+}
+
+.title-entry {
+  font-size: 1.2em;
+  font-weight: bold;
+}
+
+.title-view {
+  background-color: alpha(currentColor, 0.1);
+  border-radius: 6px;
+  padding: 7px 9px;
+}
+
+.title-view > text {
+  background: none;
+}
+
+.title-placeholder {
+  padding: 7px 9px;
+  opacity: 0.5;
+}
+
+.notes-frame {
+  border-radius: 12px;
+}
+
+.notes {
+  background: none;
+}
+
+.message-bar {
+  border-top: 1px solid var(--border-color);
+}
+
+.day-toggle {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 999px;
+}
+
+.quick-date {
+  padding: 4px 12px;
+}
+
+.time-spin {
+  font-size: 1.6em;
+  font-feature-settings: "tnum";
+}
+
+.task-row.selected-task {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 18%, transparent);
+  border-radius: 12px;
+}
+
+.drag-handle {
+  opacity: 0.55;
+}
+
+.reminder-icon.priority-high {
+  color: var(--red-3);
+}
+
+.reminder-icon.priority-medium {
+  color: var(--orange-3);
+}
+
+.reminder-icon.priority-low {
+  color: var(--blue-3);
+}
+
+.reminder-icon.priority-none {
+  color: var(--light-5);
+}
+
+button.reminder-action {
+  padding: 6px 2px;
+}
+
+menubutton.reminder-action > button {
+  padding: 6px 2px;
+}
+
+.snooze-choice {
+  font-weight: normal;
+}
+
+.comment-picture {
+  border-radius: 6px;
+}
+
+.priority-choice.small {
+  min-width: 16px;
+  min-height: 16px;
+  border-width: 0;
+}
+
+.symbol {
+  font-family: "Material Symbols Outlined";
+  font-size: 16px;
+  font-weight: normal;
+}
+
+.symbol.large {
+  font-size: 28px;
+}
+
+row.nested-setting {
+  background-color: alpha(currentColor, 0.03);
+}
+
+.nested-setting > box.header {
+  margin-left: 36px;
+}
