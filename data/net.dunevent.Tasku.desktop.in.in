@@ -11,6 +11,7 @@ Icon=@icon@
 StartupNotify=true
 DBusActivatable=true
 X-Purism-FormFactor=Workstation;Mobile;
+X-Phosh-Lockscreen-Actions=app.complete;app.dismiss;
 Actions=new-task;
 
 [Desktop Action new-task]

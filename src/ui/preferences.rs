@@ -111,8 +111,8 @@ fn open(window: &Rc<Window>) -> adw::PreferencesDialog {
     bind("remind_overdue_row", "remind-when-overdue", "active");
     bind("new_at_top_row", "new-tasks-at-top", "active");
     bind("wake_row", "wake-for-reminders", "active");
-    bind("snooze_row", "snooze-minutes", "value");
     bind("quiet_row", "quiet-hours", "active");
+    bind("silence_eds_row", "silence-eds-reminders", "active");
     bind("persistent_row", "persistent-reminders", "active");
     bind("speak_row", "speak-reminders", "active");
     bind("completion_sound_row", "completion-sound", "active");
@@ -552,12 +552,12 @@ fn rearrange_rows(window: &Rc<Window>, builder: &gtk::Builder, dialog: &adw::Pre
             "rearrange_filters_row",
             SidebarKind::Filter,
         ),
+        ("show_tags_row", "rearrange_tags_row", SidebarKind::Tag),
         (
             "show_places_row",
             "rearrange_places_row",
             SidebarKind::Place,
         ),
-        ("show_tags_row", "rearrange_tags_row", SidebarKind::Tag),
     ] {
         let parent: adw::SwitchRow = object(builder, parent);
         let row: adw::ActionRow = object(builder, id);
@@ -575,17 +575,15 @@ fn rearrange_rows(window: &Rc<Window>, builder: &gtk::Builder, dialog: &adw::Pre
         return;
     };
     let mut position = anchor.index() + 1;
-    let mut owners: Vec<(Option<i64>, String)> = Vec::new();
+    let mut owners: Vec<(Option<i64>, String)> = window
+        .accounts
+        .borrow()
+        .iter()
+        .map(|account| (Some(account.id), account.name.clone()))
+        .collect();
     if window.settings.boolean("local-account") {
         owners.push((None, gettext("On This Device")));
     }
-    owners.extend(
-        window
-            .accounts
-            .borrow()
-            .iter()
-            .map(|account| (Some(account.id), account.name.clone())),
-    );
     for (account, name) in owners {
         if sidebar_order::count(window, SidebarKind::List, account) < 2 {
             continue;

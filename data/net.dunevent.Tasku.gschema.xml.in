@@ -355,10 +355,13 @@
       <summary>Reminder time for dates without a time</summary>
       <description>Minutes after midnight.</description>
     </key>
-    <key name="snooze-minutes" type="i">
-      <range min="1" max="1440"/>
-      <default>15</default>
-      <summary>Snooze length in minutes</summary>
+    <key name="silence-eds-reminders" type="b">
+      <default>false</default>
+      <summary>Turn off Evolution Data Server reminders for synced task lists</summary>
+    </key>
+    <key name="eds-silenced" type="as">
+      <default>[]</default>
+      <summary>Evolution Data Server sources whose reminders Tasku turned off</summary>
     </key>
     <key name="persistent-reminders" type="b">
       <default>true</default>

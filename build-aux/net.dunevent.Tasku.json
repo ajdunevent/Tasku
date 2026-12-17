@@ -15,6 +15,7 @@
         "--device=dri",
         "--socket=pulseaudio",
         "--talk-name=org.gnome.OnlineAccounts",
+        "--talk-name=org.gnome.evolution.dataserver.Sources5",
         "--talk-name=org.gnome.Settings",
         "--talk-name=org.sigxcpu.Feedback",
         "--talk-name=org.mobian_project.CallAudio",

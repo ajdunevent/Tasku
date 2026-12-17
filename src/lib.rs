@@ -5,6 +5,7 @@ pub mod caldav;
 #[allow(dead_code)]
 pub mod config;
 pub mod dates;
+pub mod eds;
 pub mod feedback;
 pub mod files;
 pub mod geocode;

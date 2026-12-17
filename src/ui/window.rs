@@ -33,8 +33,7 @@ pub struct Window {
     pub data: RefCell<Data>,
     view: Cell<View>,
     items: gio::ListStore,
-    split: adw::NavigationSplitView,
-    content_page: adw::NavigationPage,
+    split: adw::OverlaySplitView,
     content_nav: adw::NavigationView,
     list_page: adw::NavigationPage,
     sidebar_list: gtk::ListBox,
@@ -53,6 +52,8 @@ pub struct Window {
     quick_add: gtk::Entry,
     editors: RefCell<Vec<Rc<TaskPage>>>,
     reminders: RefCell<Option<Rc<RemindersPage>>>,
+    /// The reminder the window was opened for, until anything else is done.
+    opened_for: Cell<Option<i64>>,
 
     /// Tasks whose reminders the service holds while their editor is open.
     held: RefCell<BTreeSet<i64>>,
@@ -74,6 +75,7 @@ impl Window {
         let window: adw::ApplicationWindow = object(&builder, "window");
         window.set_application(Some(app));
         let settings = settings::new();
+        bind_sidebar_toggles(&builder);
 
         let this = Rc::new(Self {
             app: app.clone(),
@@ -84,7 +86,6 @@ impl Window {
             view: Cell::new(View::MyTasks),
             items: gio::ListStore::new::<glib::BoxedAnyObject>(),
             split: object(&builder, "split"),
-            content_page: object(&builder, "content_page"),
             content_nav: object(&builder, "content_nav"),
             list_page: object(&builder, "list_page"),
             sidebar_list: object(&builder, "sidebar_list"),
@@ -103,6 +104,7 @@ impl Window {
             quick_add: object(&builder, "quick_add"),
             editors: RefCell::default(),
             reminders: RefCell::default(),
+            opened_for: Cell::new(None),
 
             held: RefCell::default(),
             last_hold: Cell::new(None),
@@ -284,7 +286,7 @@ impl Window {
                 match entry {
                     Some(Sidebar::View(view)) => {
                         this.set_view(view);
-                        this.split.set_show_content(true);
+                        this.show_content();
                     }
                     Some(Sidebar::Header(index)) => this.toggle_section(index),
                     None => {}
@@ -374,7 +376,7 @@ impl Window {
             },
         ));
         self.set_view(self.valid_view(view));
-        self.split.set_show_content(true);
+        self.show_content();
     }
 
     fn add_window_actions(self: &Rc<Self>) {
@@ -591,6 +593,7 @@ impl Window {
     }
 
     pub fn set_view(&self, view: View) {
+        self.opened_for.set(None);
         self.clear_message();
         self.leave_selection();
         self.view.set(view);
@@ -635,7 +638,6 @@ impl Window {
             self.view_title(self.view.get())
         };
         self.list_page.set_title(&title);
-        self.content_page.set_title(&title);
     }
 
     pub fn group_title(&self, key: &GroupKey) -> String {
@@ -849,6 +851,34 @@ impl Window {
                 );
             }
         }
+        let hide_unused_tags = self.settings.boolean("hide-unused-tags");
+        let tags: Vec<_> = data
+            .tags
+            .iter()
+            .filter(|tag| {
+                !hide_unused_tags || current == View::Tag(tag.id) || count(View::Tag(tag.id)) > 0
+            })
+            .collect();
+        if self.settings.boolean("show-tags")
+            && !tags.is_empty()
+            && header(&mut views, "tags".into(), &gettext("Tags"), None)
+        {
+            for tag in tags {
+                let prefix = symbols::icon(&tag.icon, &tag.color).unwrap_or_else(|| {
+                    if tag.color.is_empty() {
+                        icon("tasku-tag-symbolic")
+                    } else {
+                        super::color_dot(&tag.color)
+                    }
+                });
+                add_row(
+                    &mut views,
+                    Sidebar::View(View::Tag(tag.id)),
+                    prefix,
+                    &tag.name,
+                );
+            }
+        }
         let hide_unused_places = self.settings.boolean("hide-unused-places");
         let places: Vec<_> = data
             .places
@@ -875,24 +905,6 @@ impl Window {
                         }
                     }),
                     &place.display_name(),
-                );
-            }
-        }
-        if self.settings.boolean("local-account")
-            && header(
-                &mut views,
-                "local".into(),
-                &gettext("On This Device"),
-                Some(add_button(0)),
-            )
-        {
-            for list in data.lists.iter().filter(|list| list.account_id.is_none()) {
-                add_row(
-                    &mut views,
-                    Sidebar::View(View::List(list.id)),
-                    symbols::icon(&list.icon, &list.color)
-                        .unwrap_or_else(|| super::color_dot(&list.color)),
-                    &list.name,
                 );
             }
         }
@@ -924,31 +936,21 @@ impl Window {
                 );
             }
         }
-        let hide_unused_tags = self.settings.boolean("hide-unused-tags");
-        let tags: Vec<_> = data
-            .tags
-            .iter()
-            .filter(|tag| {
-                !hide_unused_tags || current == View::Tag(tag.id) || count(View::Tag(tag.id)) > 0
-            })
-            .collect();
-        if self.settings.boolean("show-tags")
-            && !tags.is_empty()
-            && header(&mut views, "tags".into(), &gettext("Tags"), None)
+        if self.settings.boolean("local-account")
+            && header(
+                &mut views,
+                "local".into(),
+                &gettext("On This Device"),
+                Some(add_button(0)),
+            )
         {
-            for tag in tags {
-                let prefix = symbols::icon(&tag.icon, &tag.color).unwrap_or_else(|| {
-                    if tag.color.is_empty() {
-                        icon("tasku-tag-symbolic")
-                    } else {
-                        super::color_dot(&tag.color)
-                    }
-                });
+            for list in data.lists.iter().filter(|list| list.account_id.is_none()) {
                 add_row(
                     &mut views,
-                    Sidebar::View(View::Tag(tag.id)),
-                    prefix,
-                    &tag.name,
+                    Sidebar::View(View::List(list.id)),
+                    symbols::icon(&list.icon, &list.color)
+                        .unwrap_or_else(|| super::color_dot(&list.color)),
+                    &list.name,
                 );
             }
         }
@@ -1311,15 +1313,6 @@ impl Window {
         self.changed();
     }
 
-    pub fn snooze(&self, id: i64) {
-        let minutes = i64::from(self.settings.int("snooze-minutes"));
-        if let Err(err) = actions::snooze(&mut self.store.borrow_mut(), id, minutes, Utc::now()) {
-            log::warn!("Could not snooze task {id}: {err}");
-        }
-        self.app.withdraw_notification(&tasku::notify::id(id));
-        self.changed();
-    }
-
     fn task_title(&self, id: i64) -> String {
         self.data
             .borrow()
@@ -1375,19 +1368,31 @@ impl Window {
             .expect("The reminders drawer is made in setup")
     }
 
-    pub fn show_reminders(self: &Rc<Self>, focus: Option<i64>) {
+    pub fn show_reminders(self: &Rc<Self>, focus: Option<i64>, snooze: bool) {
         if self.view.get() == View::Notifications {
             self.pop_to_list();
-            self.split.set_show_content(true);
+            self.show_content();
             match focus {
-                Some(id) => self.reminders_page().focus(id),
-                None => self.reminders_page().arrange(None),
+                Some(id) => self.reminders_page().focus(id, snooze),
+                None => self.reminders_page().arrange(None, false),
             }
             return;
         }
         self.set_view(View::Notifications);
-        self.split.set_show_content(true);
-        self.reminders_page().arrange(focus);
+        self.show_content();
+        self.reminders_page().arrange(focus, snooze);
+    }
+
+    /// The window closes once that reminder is handled, unless something
+    /// else is done first.
+    pub fn open_for_reminder(&self, id: i64) {
+        self.opened_for.set(Some(id));
+    }
+
+    pub fn reminder_handled(&self, id: i64) {
+        if self.opened_for.take() == Some(id) {
+            self.window.close();
+        }
     }
 
     /// Any touch while a held task's editor is open keeps the hold going.
@@ -1525,12 +1530,13 @@ impl Window {
     }
 
     fn push_editor(self: &Rc<Self>, id: i64) {
+        self.opened_for.set(None);
         let Some(editor) = TaskPage::new(self, id) else {
             return;
         };
         self.editors.borrow_mut().push(editor.clone());
         self.content_nav.push(&editor.page());
-        self.split.set_show_content(true);
+        self.show_content();
     }
 
     pub fn commit_editor(&self) {
@@ -2041,7 +2047,7 @@ impl Window {
                         }
                         this.changed();
                         this.set_view(View::List(id));
-                        this.split.set_show_content(true);
+                        this.show_content();
                     }
                     Err(err) => log::warn!("Could not add the list: {err}"),
                 }
@@ -2230,8 +2236,16 @@ impl Window {
         super::preferences::show_accounts(self);
     }
 
+    /// While the sidebar slides over the list, going anywhere closes it.
+    fn show_content(&self) {
+        if self.split.is_collapsed() {
+            self.split.set_show_sidebar(false);
+        }
+    }
+
     pub fn focus_quick_add(&self) {
-        self.split.set_show_content(true);
+        self.opened_for.set(None);
+        self.show_content();
         self.quick_add.grab_focus();
     }
 
@@ -2244,4 +2258,32 @@ impl Window {
         };
         super::place_settings::present(self, place);
     }
+}
+
+fn bind_sidebar_toggles(builder: &gtk::Builder) {
+    let split: adw::OverlaySplitView = object(builder, "split");
+    let show: gtk::ToggleButton = object(builder, "sidebar_button");
+    let hide: gtk::ToggleButton = object(builder, "sidebar_hide_button");
+    for toggle in [&show, &hide] {
+        split
+            .bind_property("show-sidebar", toggle, "active")
+            .bidirectional()
+            .sync_create()
+            .build();
+    }
+    split
+        .bind_property("show-sidebar", &show, "tooltip-text")
+        .transform_to(|_, shown: bool| {
+            Some(if shown {
+                gettext("Hide Sidebar")
+            } else {
+                gettext("Show Sidebar")
+            })
+        })
+        .sync_create()
+        .build();
+    split
+        .bind_property("collapsed", &hide, "visible")
+        .sync_create()
+        .build();
 }

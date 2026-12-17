@@ -44,6 +44,28 @@ Adw.PreferencesDialog dialog {
         ]
       }
 
+      Adw.SwitchRow show_tags_row {
+        title: _("Tags");
+      }
+
+      Adw.SwitchRow hide_tags_row {
+        title: _("Hide Unused Tags");
+        subtitle: _("Tags no open task has");
+
+        styles [
+          "nested-setting",
+        ]
+      }
+
+      Adw.ActionRow rearrange_tags_row {
+        title: _("Rearrange Tags");
+        activatable: true;
+
+        [suffix]
+        Image {
+          icon-name: "go-next-symbolic";
+    
+
       Adw.SwitchRow show_places_row {
         title: _("Places");
       }
@@ -70,28 +92,7 @@ Adw.PreferencesDialog dialog {
           "nested-setting",
         ]
       }
-
-      Adw.SwitchRow show_tags_row {
-        title: _("Tags");
-      }
-
-      Adw.SwitchRow hide_tags_row {
-        title: _("Hide Unused Tags");
-        subtitle: _("Tags no open task has");
-
-        styles [
-          "nested-setting",
-        ]
-      }
-
-      Adw.ActionRow rearrange_tags_row {
-        title: _("Rearrange Tags");
-        activatable: true;
-
-        [suffix]
-        Image {
-          icon-name: "go-next-symbolic";
-        }
+    }
 
         styles [
           "nested-setting",
@@ -314,22 +315,15 @@ Adw.PreferencesDialog dialog {
         title: _("Location Reminders");
         subtitle: _("For a new place");
       }
-
-      Adw.SpinRow snooze_row {
-        title: _("Snooze Length");
-        subtitle: _("Minutes");
-
-        adjustment: Adjustment {
-          lower: 1;
-          upper: 1440;
-          step-increment: 5;
-          page-increment: 15;
-        };
-      }
     }
 
     Adw.PreferencesGroup {
       title: _("Notifications");
+
+      Adw.SwitchRow silence_eds_row {
+        title: _("Silence Duplicate System Reminders");
+        subtitle: _("Turn off Evolution Data Server reminders for synced lists");
+      }
 
       Adw.SwitchRow persistent_row {
         title: _("Keep Until Handled");

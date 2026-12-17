@@ -9,6 +9,8 @@ pub mod move_buttons;
 pub mod place_picker;
 pub mod place_settings;
 pub mod preferences;
+pub mod reminder_card;
+pub mod reminder_popup;
 pub mod reminders_page;
 pub mod service_link;
 pub mod sidebar_order;

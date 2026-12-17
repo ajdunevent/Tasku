@@ -12,7 +12,7 @@ use tasku::store::Store;
 use tasku::{actions, settings};
 
 use super::window::Window;
-use super::{preferences, service_link};
+use super::{preferences, reminder_popup, service_link};
 
 thread_local! {
     static WINDOW: RefCell<Option<Rc<Window>>> = const { RefCell::new(None) };
@@ -73,7 +73,7 @@ fn present(app: &adw::Application) -> Option<Rc<Window>> {
 
 /// Notification buttons can start this process without a window, so the
 /// change is made directly when there is none.
-fn without_window(f: impl FnOnce(&mut Store) -> tasku::store::Result<()>) {
+pub(super) fn without_window(f: impl FnOnce(&mut Store) -> tasku::store::Result<()>) {
     match Store::open_default() {
         Ok(mut store) => {
             if let Err(err) = f(&mut store) {
@@ -143,32 +143,8 @@ fn startup(app: &adw::Application) {
         }
     });
     task_action(app, action::SHOW_REMINDERS, |app, id| {
-        if let Some(window) = present(app) {
-            window.show_reminders((id != 0).then_some(id));
-        }
+        show_reminder(app, (id != 0).then_some(id), false);
     });
-    {
-        let snooze_all = gio::SimpleAction::new(action::SNOOZE_ALL, None);
-        snooze_all.connect_activate(|_, _| {
-            let minutes = i64::from(settings::new().int("snooze-minutes"));
-            let at = Utc::now() + chrono::Duration::minutes(minutes);
-            match current_window() {
-                Some(window) => {
-                    let ids = window.reminder_ids();
-                    window.snooze_until(&ids, at);
-                }
-                None => without_window(|store| {
-                    let ids: Vec<i64> = store
-                        .notifications()?
-                        .iter()
-                        .map(|notification| notification.task_id)
-                        .collect();
-                    actions::snooze_until(store, &ids, at, Utc::now())
-                }),
-            }
-        });
-        app.add_action(&snooze_all);
-    }
     task_action(app, action::STOP_TIMER, |_, id| match current_window() {
         Some(window) => window.stop_timer(Some(id)),
         None => without_window(|store| actions::stop_timer(store, id, Utc::now())),
@@ -185,21 +161,40 @@ fn startup(app: &adw::Application) {
         app.withdraw_notification(&notify::id(id));
         match current_window() {
             Some(window) => window.set_completed(id, true),
-            None => without_window(|store| {
-                actions::set_completed(store, id, true, Utc::now()).map(drop)
-            }),
-        }
-    });
-    task_action(app, action::SNOOZE, |app, id| {
-        app.withdraw_notification(&notify::id(id));
-        match current_window() {
-            Some(window) => window.snooze(id),
             None => {
-                let minutes = i64::from(settings::new().int("snooze-minutes"));
-                without_window(|store| actions::snooze(store, id, minutes, Utc::now()));
+                without_window(|store| {
+                    actions::set_completed(store, id, true, Utc::now()).map(drop)
+                });
+                tasku::feedback::task_completed(&settings::new());
             }
         }
     });
+    task_action(app, action::SNOOZE, |app, id| {
+        show_reminder(app, Some(id), true);
+    });
+    task_action(app, action::DISMISS, |app, id| {
+        app.withdraw_notification(&notify::id(id));
+        match current_window() {
+            Some(window) => window.dismiss_reminders(&[id]),
+            None => without_window(|store| actions::dismiss(store, &[id])),
+        }
+    });
+}
+
+/// On Phosh with no window open, a reminder opens on its own over the
+/// wallpaper; otherwise the window shows it.
+fn show_reminder(app: &adw::Application, focus: Option<i64>, snooze: bool) {
+    let fresh = current_window().is_none();
+    if fresh && reminder_popup::is_phosh() {
+        reminder_popup::show(app, focus, snooze);
+        return;
+    }
+    if let Some(window) = present(app) {
+        window.show_reminders(focus, snooze);
+        if fresh && let Some(id) = focus {
+            window.open_for_reminder(id);
+        }
+    }
 }
 
 fn confirm_quit(window: &Rc<Window>) {

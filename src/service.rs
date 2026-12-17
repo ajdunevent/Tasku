@@ -147,6 +147,7 @@ impl Service {
                 "full-dates" | "markdown" => settings::apply_display(&this.settings),
                 "run-in-background" => this.check_lifetime(),
                 "sync-interval" => this.schedule_sync(),
+                "silence-eds-reminders" => this.apply_eds(),
                 "wake-for-reminders"
                 | "default-reminder-time"
                 | "quiet-hours"
@@ -168,6 +169,37 @@ impl Service {
         self.check_lifetime();
         self.check();
         self.schedule_sync();
+        self.apply_eds();
+    }
+
+    fn apply_eds(&self) {
+        let urls: Vec<String> = self
+            .store
+            .borrow()
+            .lists()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|list| list.account_id.is_some())
+            .filter_map(|list| list.remote_url)
+            .collect();
+        let silence = self.settings.boolean("silence-eds-reminders");
+        let silenced: Vec<String> = self
+            .settings
+            .strv("eds-silenced")
+            .iter()
+            .map(|uid| uid.to_string())
+            .collect();
+        if !silence && silenced.is_empty() {
+            return;
+        }
+        let settings = self.settings.clone();
+        glib::spawn_future_local(async move {
+            let now = crate::eds::apply(&urls, silence, &silenced).await;
+            if now != silenced {
+                let refs: Vec<&str> = now.iter().map(String::as_str).collect();
+                let _ = settings.set_strv("eds-silenced", refs);
+            }
+        });
     }
 
     fn setup_actions(self: &Rc<Self>) {
@@ -200,15 +232,6 @@ impl Service {
             }),
         );
         add(
-            notify_action::SNOOZE,
-            Some(id),
-            Box::new(|this, value| {
-                if let Some(task) = value.and_then(|v| v.get::<i64>()) {
-                    this.snooze(task);
-                }
-            }),
-        );
-        add(
             action::HOLD,
             Some(id),
             Box::new(|this, value| {
@@ -233,9 +256,16 @@ impl Service {
             }),
         );
         add(
-            notify_action::SNOOZE_ALL,
-            None,
-            Box::new(|this, _| this.snooze_all()),
+            notify_action::DISMISS,
+            Some(id),
+            Box::new(|this, value| {
+                if let Some(task) = value.and_then(|v| v.get::<i64>()) {
+                    if let Err(err) = actions::dismiss(&mut this.store.borrow_mut(), &[task]) {
+                        log::warn!("Could not dismiss task {task}: {err}");
+                    }
+                    this.check();
+                }
+            }),
         );
         add(
             notify_action::STOP_TIMER,
@@ -264,7 +294,11 @@ impl Service {
                 refresh_window_app();
             }),
         );
-        for name in [notify_action::OPEN_TASK, notify_action::SHOW_REMINDERS] {
+        for name in [
+            notify_action::OPEN_TASK,
+            notify_action::SHOW_REMINDERS,
+            notify_action::SNOOZE,
+        ] {
             add(
                 name,
                 Some(id),
@@ -345,6 +379,7 @@ impl Service {
             let Some(this) = weak.upgrade() else { return };
             this.syncing.set(false);
             this.check();
+            this.apply_eds();
             refresh_window_app();
             if this.sync_again.replace(false) {
                 this.sync();
@@ -374,33 +409,6 @@ impl Service {
             Ok(_) => crate::feedback::task_completed(&self.settings),
             Err(err) => log::warn!("Could not complete task {task}: {err}"),
         }
-        self.check();
-    }
-
-    fn snooze(&self, task: i64) {
-        let minutes = i64::from(self.settings.int("snooze-minutes"));
-        if let Err(err) = actions::snooze(&mut self.store.borrow_mut(), task, minutes, Utc::now()) {
-            log::warn!("Could not snooze task {task}: {err}");
-        }
-        self.check();
-    }
-
-    fn snooze_all(&self) {
-        let minutes = i64::from(self.settings.int("snooze-minutes"));
-        let now = Utc::now();
-        let mut store = self.store.borrow_mut();
-        let ids: Vec<i64> = store
-            .notifications()
-            .unwrap_or_default()
-            .iter()
-            .map(|notification| notification.task_id)
-            .collect();
-        if let Err(err) =
-            actions::snooze_until(&mut store, &ids, now + Duration::minutes(minutes), now)
-        {
-            log::warn!("Could not snooze the reminders: {err}");
-        }
-        drop(store);
         self.check();
     }
 

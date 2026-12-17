@@ -13,7 +13,7 @@ use crate::model::{Priority, Task};
 pub mod action {
     pub const COMPLETE: &str = "complete";
     pub const SNOOZE: &str = "snooze";
-    pub const SNOOZE_ALL: &str = "snooze-all";
+    pub const DISMISS: &str = "dismiss";
     pub const OPEN_TASK: &str = "open-task";
     /// Takes a task ID, or 0 for none.
     pub const SHOW_REMINDERS: &str = "show-reminders";
@@ -85,6 +85,11 @@ pub fn reminder(task: &Task, reason: Option<&str>, persistent: bool) -> Content 
             Button {
                 label: gettext("Snooze"),
                 action: app_action(action::SNOOZE),
+                target: Some(target.clone()),
+            },
+            Button {
+                label: gettext("Dismiss"),
+                action: app_action(action::DISMISS),
                 target: Some(target),
             },
         ],
@@ -118,18 +123,11 @@ pub fn summary(tasks: &[&Task], persistent: bool) -> Content {
         priority,
         default_action: app_action(action::SHOW_REMINDERS),
         default_target: 0i64.to_variant(),
-        buttons: vec![
-            Button {
-                label: gettext("Snooze All"),
-                action: app_action(action::SNOOZE_ALL),
-                target: None,
-            },
-            Button {
-                label: gettext("Show"),
-                action: app_action(action::SHOW_REMINDERS),
-                target: Some(0i64.to_variant()),
-            },
-        ],
+        buttons: vec![Button {
+            label: gettext("View All…"),
+            action: app_action(action::SHOW_REMINDERS),
+            target: Some(0i64.to_variant()),
+        }],
         persistent,
         quiet: false,
     }
@@ -339,7 +337,7 @@ mod tests {
         let buttons = dict
             .lookup_value("buttons", Some(glib::VariantTy::new("aa{sv}").unwrap()))
             .unwrap();
-        assert_eq!(buttons.n_children(), 2);
+        assert_eq!(buttons.n_children(), 3);
         let icon = dict.lookup_value("icon", None).unwrap();
         assert_eq!(icon.child_value(0).str(), Some("bytes"));
 
@@ -366,7 +364,8 @@ mod tests {
         assert_eq!(content.body.lines().count(), SUMMARY_LINES + 1);
         assert!(content.body.ends_with("and 2 more"));
         assert_eq!(content.priority, Priority::Medium);
-        assert_eq!(content.buttons[0].target, None);
+        assert_eq!(content.buttons.len(), 1);
+        assert_eq!(content.buttons[0].action, "app.show-reminders");
     }
 
     #[test]

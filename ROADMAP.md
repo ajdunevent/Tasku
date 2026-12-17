@@ -9,3 +9,4 @@
 ## Ideas to revisit
 
 - Parse the add bar with Tasks.org's quick-add rules: `#tag` and `@tag`, `!` to `!!!` for priority, dates and times such as "friday" or "5pm", and repeats such as "every 2 weeks".
+- Reorder tasks without dragging, among siblings, when sorted by hand: Move Up and Move Down in the editor's menu, or up and down buttons in the selection bar when one task is selected, with less-used buttons moved to an overflow menu.

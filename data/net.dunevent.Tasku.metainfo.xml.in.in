@@ -41,6 +41,11 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.1.1" date="2026-12-17">
+      <description>
+        <p>Reminder notifications gain Complete, Snooze, and Dismiss buttons, with a reminder window on Phosh. The sidebar slides over the list on phones and can be rearranged. On This Device becomes an account, and GNOME Online Accounts are added from Add an Account. Task rows, the editor layout, and the sidebar can be customized, and duplicate Evolution Data Server reminders can be silenced.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-16">
       <description>
         <p>First development release: local lists, reminders and repeating tasks.</p>

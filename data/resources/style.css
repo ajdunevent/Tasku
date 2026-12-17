@@ -252,12 +252,16 @@ button.reminder-action {
   padding: 6px 2px;
 }
 
-menubutton.reminder-action > button {
-  padding: 6px 2px;
+row.expander.reminder-card row.header {
+  border-bottom: none;
 }
 
-.snooze-choice {
-  font-weight: normal;
+row.expander.reminder-card list.nested {
+  background-color: transparent;
+}
+
+row.expander.reminder-card list.nested > row.reminder-actions:not(:last-child) {
+  border-bottom: none;
 }
 
 .comment-picture {
@@ -286,4 +290,17 @@ row.nested-setting {
 
 .nested-setting > box.header {
   margin-left: 36px;
+}
+
+row.snooze-choice > box.header {
+  min-height: 38px;
+}
+
+row.snooze-choice > box.header > box.title {
+  margin-top: 2px;
+  margin-bottom: 2px;
+}
+
+window.reminder-popup {
+  background-color: alpha(black, 0.45);
 }
