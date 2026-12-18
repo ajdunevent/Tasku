@@ -84,8 +84,8 @@ configure_file(
   install_dir: datadir / 'dbus-1' / 'services',
 )
 configure_file(
-  input: '@0@.Service.service.in'.format(base_id),
-  output: '@0@.Service.service'.format(application_id),
+  input: '@0@.Window.service.in'.format(base_id),
+  output: '@0@.Window.service'.format(application_id),
   configuration: service_conf,
   install: true,
   install_dir: datadir / 'dbus-1' / 'services',

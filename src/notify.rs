@@ -179,7 +179,7 @@ pub fn timers(running: &[(&Task, DateTime<Utc>)]) -> Option<Content> {
         default_action: app_action(action::OPEN_TASK),
         default_target: first.id.to_variant(),
         buttons: vec![button],
-        persistent: true,
+        persistent: !crate::background::is_phosh(),
         quiet: true,
     })
 }

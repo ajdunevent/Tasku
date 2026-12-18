@@ -304,3 +304,8 @@ row.snooze-choice > box.header > box.title {
 window.reminder-popup {
   background-color: alpha(black, 0.45);
 }
+
+.reminder-popup-backing {
+  background-color: var(--window-bg-color);
+  border-radius: 12px;
+}

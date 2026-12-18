@@ -9,11 +9,11 @@ Keywords=tasks;to-do;todo;reminders;checklist;
 # Translators: Do NOT translate or transliterate this text (this is an icon file name)!
 Icon=@icon@
 StartupNotify=true
-DBusActivatable=true
+StartupWMClass=@app_id@.Window
 X-Purism-FormFactor=Workstation;Mobile;
 X-Phosh-Lockscreen-Actions=app.complete;app.dismiss;
 Actions=new-task;
 
 [Desktop Action new-task]
 Name=New Task
-Exec=tasku
+Exec=tasku --new-task

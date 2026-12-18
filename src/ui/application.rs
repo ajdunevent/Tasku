@@ -9,7 +9,7 @@ use gtk::gio;
 use tasku::config::{APP_ID, VERSION};
 use tasku::notify::{self, action};
 use tasku::store::Store;
-use tasku::{actions, settings};
+use tasku::{actions, service, settings};
 
 use super::window::Window;
 use super::{preferences, reminder_popup, service_link};
@@ -24,9 +24,28 @@ fn current_window() -> Option<Rc<Window>> {
 
 pub fn run() -> glib::ExitCode {
     let app = adw::Application::builder()
-        .application_id(APP_ID)
+        .application_id(service::window_id())
         .resource_base_path("/net/dunevent/Tasku")
         .build();
+    app.add_main_option(
+        "new-task",
+        glib::Char::from(b'n'),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::None,
+        &gettext("Open with a new task"),
+        None,
+    );
+    app.connect_handle_local_options(|app, options| {
+        if !options.contains("new-task") {
+            return std::ops::ControlFlow::Continue(());
+        }
+        if let Err(err) = app.register(None::<&gio::Cancellable>) {
+            log::warn!("Could not start Tasku: {err}");
+            return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
+        }
+        app.activate_action("new-task", None);
+        std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS)
+    });
     app.connect_startup(startup);
     app.connect_activate(|app| {
         present(app);
@@ -98,6 +117,7 @@ fn task_action(app: &adw::Application, name: &str, f: impl Fn(&adw::Application,
 }
 
 fn startup(app: &adw::Application) {
+    gtk::Window::set_default_icon_name(APP_ID);
     let display_settings = settings::new();
     settings::apply_display(&display_settings);
     super::appearance::watch(display_settings);
@@ -185,7 +205,7 @@ fn startup(app: &adw::Application) {
 /// wallpaper; otherwise the window shows it.
 fn show_reminder(app: &adw::Application, focus: Option<i64>, snooze: bool) {
     let fresh = current_window().is_none();
-    if fresh && reminder_popup::is_phosh() {
+    if fresh && tasku::background::is_phosh() {
         reminder_popup::show(app, focus, snooze);
         return;
     }

@@ -11,6 +11,11 @@ pub fn is_flatpak() -> bool {
     Path::new("/.flatpak-info").exists()
 }
 
+pub fn is_phosh() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|desktops| desktops.split(':').any(|name| name == "Phosh"))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Granted {
     pub background: bool,

@@ -24,6 +24,7 @@ pub mod action {
     pub const HOLD: &str = "hold";
     /// Takes a task ID.
     pub const RELEASE: &str = "release";
+    pub const RENOTIFY: &str = "renotify";
 }
 
 const SYNC_DELAY_SECONDS: u32 = 10;
@@ -38,8 +39,14 @@ const LOCATION_METERS: u32 = 25;
 /// Deleted tasks are kept this long for undo before they are removed.
 const KEEP_DELETED_DAYS: i64 = 7;
 
+/// The service owns the app ID, so notification actions and the shell's
+/// activations reach it rather than the window.
 pub fn id() -> String {
-    format!("{APP_ID}.Service")
+    APP_ID.to_owned()
+}
+
+pub fn window_id() -> String {
+    format!("{APP_ID}.Window")
 }
 
 /// The object path GApplication exports an application ID's actions on.
@@ -57,7 +64,8 @@ pub fn run() -> glib::ExitCode {
         }
         Err(err) => log::error!("Could not open the task database: {err}"),
     });
-    // GLib warns when `activate` has no handler; startup does the work.
+    // Phosh activates a notification's app on every tap, so this is
+    // ignored. GLib warns when `activate` has no handler.
     app.connect_activate(|_| {});
     app.run()
 }
@@ -123,6 +131,7 @@ impl Service {
     fn start(self: &Rc<Self>) {
         settings::apply_display(&self.settings);
         self.setup_actions();
+        quit_old_service();
         let weak = Rc::downgrade(self);
         self.tracker.replace(Some(Tracker::new(move |fix| {
             if let Some(this) = weak.upgrade() {
@@ -214,6 +223,15 @@ impl Service {
             self.app.add_action(&action);
         };
         add(action::RELOAD, None, Box::new(|this, _| this.check()));
+        add(
+            action::RENOTIFY,
+            None,
+            Box::new(|this, _| {
+                this.shown.borrow_mut().clear();
+                this.summary.set(None);
+                this.check();
+            }),
+        );
         add(action::SYNC, None, Box::new(|this, _| this.sync()));
         add(
             action::SYNC_SOON,
@@ -228,6 +246,8 @@ impl Service {
             Box::new(|this, value| {
                 if let Some(task) = value.and_then(|v| v.get::<i64>()) {
                     this.complete(task);
+                    this.sync_soon();
+                    refresh_window_app();
                 }
             }),
         );
@@ -264,6 +284,7 @@ impl Service {
                         log::warn!("Could not dismiss task {task}: {err}");
                     }
                     this.check();
+                    refresh_window_app();
                 }
             }),
         );
@@ -440,7 +461,9 @@ impl Service {
             .filter(|id| tasks.contains_key(id))
             .collect();
         self.reasons.borrow_mut().retain(|id, _| rows.contains(id));
-        let persistent = self.settings.boolean("persistent-reminders");
+        // Phosh's portal forgets a resident notification once it is tapped,
+        // leaving it stuck in the tray and duplicated when posted again.
+        let persistent = self.settings.boolean("persistent-reminders") && !background::is_phosh();
         let group_at = usize::try_from(self.settings.int("group-reminders-at")).unwrap_or(0);
         let grouped = group_at > 0
             && (rows.len() >= group_at || (self.summary.get().is_some() && rows.len() > 1));
@@ -779,6 +802,38 @@ impl Speech {
     }
 }
 
+/// Before 0.1.2 the service ran as `<app ID>.Service`; one left running from
+/// an update would keep sending its own reminders.
+fn quit_old_service() {
+    glib::spawn_future_local(async move {
+        let Ok(connection) = gio::bus_get_future(gio::BusType::Session).await else {
+            return;
+        };
+        let old = format!("{APP_ID}.Service");
+        let parameters = glib::Variant::tuple_from_iter([
+            action::QUIT.to_variant(),
+            Vec::<glib::Variant>::new().to_variant(),
+            glib::VariantDict::new(None).end(),
+        ]);
+        if connection
+            .call_future(
+                Some(&old),
+                &object_path(&old),
+                "org.freedesktop.Application",
+                "ActivateAction",
+                Some(&parameters),
+                None,
+                gio::DBusCallFlags::NO_AUTO_START,
+                5_000,
+            )
+            .await
+            .is_ok()
+        {
+            log::info!("Stopped the service left running by an older version");
+        }
+    });
+}
+
 fn refresh_window_app() {
     glib::spawn_future_local(async move {
         let Ok(connection) = gio::bus_get_future(gio::BusType::Session).await else {
@@ -791,8 +846,8 @@ fn refresh_window_app() {
         ]);
         let _ = connection
             .call_future(
-                Some(APP_ID),
-                &object_path(APP_ID),
+                Some(&window_id()),
+                &object_path(&window_id()),
                 "org.freedesktop.Application",
                 "ActivateAction",
                 Some(&parameters),
@@ -804,8 +859,7 @@ fn refresh_window_app() {
     });
 }
 
-/// Outside Flatpak a notification click reaches the service, which hands it to
-/// the window app over D-Bus, starting it if needed.
+/// Hands a notification click to the window app, starting it if needed.
 fn forward_to_window_app(action: &'static str, task: i64) {
     glib::spawn_future_local(async move {
         let Ok(connection) = gio::bus_get_future(gio::BusType::Session).await else {
@@ -818,8 +872,8 @@ fn forward_to_window_app(action: &'static str, task: i64) {
         ]);
         if let Err(err) = connection
             .call_future(
-                Some(APP_ID),
-                &object_path(APP_ID),
+                Some(&window_id()),
+                &object_path(&window_id()),
                 "org.freedesktop.Application",
                 "ActivateAction",
                 Some(&parameters),

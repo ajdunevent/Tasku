@@ -60,6 +60,11 @@ pub fn quit_service() {
     activate_with(service::action::QUIT, None);
 }
 
+/// Posts every waiting reminder's notification again.
+pub fn renotify() {
+    activate(service::action::RENOTIFY);
+}
+
 pub fn sync() {
     activate(service::action::SYNC);
 }

@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=@app_id@.Window
+Exec=@bindir@/tasku --gapplication-service

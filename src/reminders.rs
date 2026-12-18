@@ -218,6 +218,21 @@ mod tests {
     }
 
     #[test]
+    fn moving_times_into_the_future_fires_nothing() {
+        let now = local(2026, 12, 17, 20, 30);
+        let mut task = task_due(When::Time(now + Duration::minutes(10)));
+        task.start = Some(When::Time(now + Duration::minutes(3)));
+        task.reminder_last = Some(now - Duration::days(2));
+        let mut overdue = Alarm::new(AlarmKind::Due(DAY));
+        overdue.repeat = 6;
+        overdue.interval = DAY;
+        let alarms = HashMap::from([(7, vec![Alarm::when_started(), Alarm::when_due(), overdue])]);
+        let plan = plan(&[task], &alarms, &ReminderSettings::default(), now);
+        assert!(plan.fire.is_empty());
+        assert_eq!(plan.next, Some(now + Duration::minutes(3)));
+    }
+
+    #[test]
     fn fired_reminders_do_not_fire_again() {
         let mut task = task_due(When::Time(local(2026, 12, 20, 9, 0)));
         let settings = ReminderSettings::default();

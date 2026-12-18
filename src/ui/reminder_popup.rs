@@ -13,14 +13,10 @@ use tasku::{actions, notify, settings};
 
 use super::application::without_window;
 use super::reminder_card::{self, Card, Handler};
+use super::service_link;
 
 thread_local! {
     static POPUP: RefCell<Option<Rc<Popup>>> = const { RefCell::new(None) };
-}
-
-pub fn is_phosh() -> bool {
-    std::env::var("XDG_CURRENT_DESKTOP")
-        .is_ok_and(|desktops| desktops.split(':').any(|name| name == "Phosh"))
 }
 
 struct Popup {
@@ -123,7 +119,7 @@ pub fn show(app: &adw::Application, focus: Option<i64>, snooze: bool) {
         .build();
     let scrolled = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
-        .propagate_natural_height(true)
+        .vexpand(true)
         .child(
             &adw::Clamp::builder()
                 .child(&list)
@@ -146,7 +142,7 @@ pub fn show(app: &adw::Application, focus: Option<i64>, snooze: bool) {
     column.append(&scrolled);
     column.append(
         &adw::Clamp::builder()
-            .child(&close)
+            .child(&backed(&close))
             .margin_top(6)
             .margin_bottom(12)
             .margin_start(12)
@@ -176,7 +172,7 @@ pub fn show(app: &adw::Application, focus: Option<i64>, snooze: bool) {
             card.row.set_expanded(true);
             card.snooze.set_active(snooze);
         }
-        list.append(&card.card);
+        list.append(&backed(&card.card));
         cards.push(card);
     }
     popup.cards.replace(cards);
@@ -200,9 +196,26 @@ pub fn show(app: &adw::Application, focus: Option<i64>, snooze: bool) {
     });
     window.add_controller(keys);
     window.connect_close_request(|_| {
-        POPUP.with(|popup| popup.borrow_mut().take());
+        // Phosh closed the notification when it was tapped, so a reminder
+        // left unhandled is posted again.
+        if let Some(popup) = POPUP.with(|popup| popup.borrow_mut().take())
+            && !popup.cards.borrow().is_empty()
+        {
+            service_link::renotify();
+        }
         glib::Propagation::Proceed
     });
     POPUP.with(|slot| slot.replace(Some(popup)));
     window.present();
+}
+
+/// Cards are translucent in dark styles, so each sits on an opaque backing
+/// to keep the dimmed background out of it.
+fn backed(widget: &impl IsA<gtk::Widget>) -> gtk::Box {
+    let backing = gtk::Box::builder()
+        .css_classes(["reminder-popup-backing"])
+        .build();
+    backing.append(widget);
+    widget.set_hexpand(true);
+    backing
 }

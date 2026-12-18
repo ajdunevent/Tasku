@@ -114,6 +114,7 @@ fn open(window: &Rc<Window>) -> adw::PreferencesDialog {
     bind("quiet_row", "quiet-hours", "active");
     bind("silence_eds_row", "silence-eds-reminders", "active");
     bind("persistent_row", "persistent-reminders", "active");
+    object::<gtk::Widget>(&builder, "persistent_row").set_visible(!tasku::background::is_phosh());
     bind("speak_row", "speak-reminders", "active");
     bind("completion_sound_row", "completion-sound", "active");
     bind("group_row", "group-reminders-at", "value");
