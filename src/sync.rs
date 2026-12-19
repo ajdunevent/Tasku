@@ -8,6 +8,7 @@ use chrono::Utc;
 use crate::caldav::{Calendar, Client, Put};
 use crate::model::{Account, Alarm, Geofence, Place, Task, TaskList};
 use crate::store::{Remote, Store};
+use crate::tls::Trust;
 use crate::vtodo::{self, Fields};
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -46,10 +47,15 @@ fn object_name(uid: &str) -> String {
 }
 
 /// Checks that an account works. Returns the collection holding its lists.
-pub fn verify(url: &str, user: &str, password: &str, insecure: bool) -> Result<String> {
-    let client = Client::new(url, user, password, insecure);
-    let home = net(client.discover())?;
-    net(client.calendars(&home))?;
+pub fn verify(
+    url: &str,
+    user: &str,
+    password: &str,
+    trust: &Trust,
+) -> crate::caldav::Result<String> {
+    let client = Client::new(url, user, password, trust);
+    let home = client.discover()?;
+    client.calendars(&home)?;
     Ok(home)
 }
 
@@ -548,12 +554,13 @@ mod tests {
                 home_url: String::new(),
                 last_sync: None,
                 last_error: String::new(),
+                certificate: None,
             };
             account.id = store.add_account(&account).unwrap();
             Some(Self {
                 store,
                 account,
-                client: Client::new(&url, &user, &password, false),
+                client: Client::new(&url, &user, &password, &Trust::System),
             })
         }
 

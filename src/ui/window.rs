@@ -9,8 +9,8 @@ use gtk::gio;
 
 use tasku::actions::{self, Undo};
 use tasku::dates;
-use tasku::model::{Account, Geofence, Task};
-use tasku::query::{self, Data, GroupKey, Item, View};
+use tasku::model::{Account, Geofence, Task, When};
+use tasku::query::{self, Data, GroupKey, GroupMode, Item, View};
 use tasku::settings;
 use tasku::store::Store;
 
@@ -54,6 +54,8 @@ pub struct Window {
     reminders: RefCell<Option<Rc<RemindersPage>>>,
     /// The reminder the window was opened for, until anything else is done.
     opened_for: Cell<Option<i64>>,
+    /// The task being dragged, and where the drag started in its row.
+    drag: Cell<Option<(i64, f64)>>,
 
     /// Tasks whose reminders the service holds while their editor is open.
     held: RefCell<BTreeSet<i64>>,
@@ -105,6 +107,7 @@ impl Window {
             editors: RefCell::default(),
             reminders: RefCell::default(),
             opened_for: Cell::new(None),
+            drag: Cell::new(None),
 
             held: RefCell::default(),
             last_hold: Cell::new(None),
@@ -1951,68 +1954,149 @@ impl Window {
         });
     }
 
-    pub fn can_reorder(&self) -> bool {
-        matches!(self.view.get(), View::List(_))
-            && settings::view_options(&self.settings).sort == query::SortMode::Manual
-            && !self.search_bar.is_search_mode()
-            && !self.is_selecting()
+    pub fn can_drag(&self) -> bool {
+        self.view.get() != View::Recent && !self.search_bar.is_search_mode() && !self.is_selecting()
     }
 
-    /// Puts `dragged` next to `target` among `target`'s siblings.
-    pub fn move_task(&self, dragged: i64, target: i64, after: bool) {
-        if dragged == target {
+    /// `x` is where the drag started, in the row's coordinates.
+    pub fn begin_drag(&self, id: i64, x: f64) {
+        self.drag.set(Some((id, x)));
+    }
+
+    pub fn end_drag(&self) {
+        self.drag.set(None);
+    }
+
+    fn shown_items(&self) -> Vec<Item> {
+        (0..self.items.n_items())
+            .filter_map(|index| {
+                self.items
+                    .item(index)
+                    .and_downcast::<glib::BoxedAnyObject>()
+            })
+            .map(|object| object.borrow::<Item>().clone())
+            .collect()
+    }
+
+    /// Where the dragged task would land next to `target`, with the
+    /// pointer at `x` in the row's coordinates.
+    pub fn drop_position(&self, target: i64, after: bool, x: f64) -> Option<query::DropSpot> {
+        let (dragged, start) = self.drag.get()?;
+        let shift = ((x - start) / f64::from(super::task_row::INDENT)).round() as i32;
+        query::drop_position(
+            &self.shown_items(),
+            &self.data.borrow(),
+            dragged,
+            target,
+            after,
+            shift,
+        )
+    }
+
+    pub fn drop_task(&self, target: i64, after: bool, x: f64) {
+        let Some((dragged, _)) = self.drag.get() else {
             return;
-        }
-        let (parent, list, mut siblings) = {
+        };
+        let Some(spot) = self.drop_position(target, after, x) else {
+            return;
+        };
+        let options = settings::view_options(&self.settings);
+        let (mut moved, parent_list, subtasks) = {
             let data = self.data.borrow();
-            let Some(target_task) = data.tasks.get(&target) else {
+            let Some(moved) = data.tasks.get(&dragged).cloned() else {
                 return;
             };
-            let parent = target_task.parent_id;
-            let list = target_task.list_id;
+            let parent_list = spot
+                .parent
+                .and_then(|parent| data.tasks.get(&parent))
+                .map(|parent| parent.list_id);
+            let subtasks = self
+                .store
+                .borrow()
+                .with_descendants(dragged)
+                .unwrap_or_default();
+            (moved, parent_list, subtasks)
+        };
+        moved.parent_id = spot.parent;
+        let mut list = parent_list.unwrap_or(moved.list_id);
+        if spot.parent.is_none() {
+            match (&spot.group, options.group) {
+                (Some(GroupKey::Day(date)), GroupMode::Due) => {
+                    let due = moved
+                        .due
+                        .map_or(When::Date(*date), |due| due.with_date(*date));
+                    moved.set_due_keeping_start(Some(due));
+                }
+                (Some(GroupKey::NoDate), GroupMode::Due) => moved.set_due_keeping_start(None),
+                (Some(GroupKey::Day(date)), GroupMode::Start) => {
+                    moved.start = Some(
+                        moved
+                            .start
+                            .map_or(When::Date(*date), |start| start.with_date(*date)),
+                    );
+                }
+                (Some(GroupKey::NoDate), GroupMode::Start) => moved.start = None,
+                (Some(GroupKey::Priority(priority)), GroupMode::Priority) => {
+                    moved.priority = *priority;
+                }
+                (Some(GroupKey::List(id)), GroupMode::List) => list = *id,
+                _ => {}
+            }
+        }
+        let manual = if spot.depth == 0 {
+            options.sort == query::SortMode::Manual && matches!(self.view.get(), View::List(_))
+        } else {
+            options.subtask_sort == query::SortMode::Manual
+        };
+        let siblings: Vec<Task> = if manual {
+            let data = self.data.borrow();
             let mut siblings: Vec<Task> = data
                 .tasks
                 .values()
                 .filter(|task| {
-                    task.parent_id == parent && task.list_id == list && task.id != dragged
+                    task.parent_id == spot.parent && task.list_id == list && task.id != dragged
                 })
                 .cloned()
                 .collect();
             siblings.sort_by_key(|task| (task.sort_order, task.created));
-            (parent, list, siblings)
+            siblings
+        } else {
+            Vec::new()
         };
-        let store = self.store.borrow();
-        if store
-            .with_descendants(dragged)
-            .unwrap_or_default()
-            .contains(&target)
-        {
-            return;
-        }
-        let Ok(Some(mut moved)) = store.task(dragged) else {
-            return;
-        };
-        moved.parent_id = parent;
+        let list_changed = list != moved.list_id;
         moved.list_id = list;
-        let Some(index) = siblings.iter().position(|task| task.id == target) else {
-            return;
-        };
-        siblings.insert(index + usize::from(after), moved);
-        drop(store);
         let mut store = self.store.borrow_mut();
         let result = store.transaction(|store| {
-            for (order, task) in siblings.iter_mut().enumerate() {
-                let order = order as i64;
-                if task.sort_order != order || task.id == dragged {
-                    task.sort_order = order;
-                    store.update_task(task)?;
+            if manual {
+                let mut ordered = siblings;
+                let index = spot
+                    .after
+                    .and_then(|after| ordered.iter().position(|task| task.id == after))
+                    .map_or(0, |index| index + 1);
+                ordered.insert(index, moved.clone());
+                for (order, task) in ordered.iter_mut().enumerate() {
+                    let order = order as i64;
+                    if task.sort_order != order || task.id == dragged {
+                        task.sort_order = order;
+                        store.update_task(task)?;
+                    }
+                }
+            } else {
+                store.update_task(&mut moved)?;
+            }
+            if list_changed {
+                for id in subtasks.iter().filter(|id| **id != dragged) {
+                    if let Some(mut task) = store.task(*id)? {
+                        task.list_id = list;
+                        store.update_task(&mut task)?;
+                    }
                 }
             }
             Ok(())
         });
         drop(store);
         if let Err(err) = result {
-            log::warn!("Could not reorder: {err}");
+            log::warn!("Could not move the task: {err}");
         }
         self.changed();
     }

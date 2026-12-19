@@ -8,6 +8,7 @@ use chrono::Utc;
 use tasku::caldav::Client;
 use tasku::model::AccountKind;
 use tasku::store::Store;
+use tasku::tls::Trust;
 use tasku::{goa, secrets, sync};
 
 fn main() -> std::process::ExitCode {
@@ -42,7 +43,14 @@ fn main() -> std::process::ExitCode {
         let credentials = match account.kind {
             AccountKind::Goa => context
                 .block_on(goa::credentials(&account.goa_id))
-                .map(|c| (c.url, c.username, c.password, c.accept_ssl_errors)),
+                .map(|c| {
+                    let trust = if c.accept_ssl_errors {
+                        Trust::Any
+                    } else {
+                        Trust::System
+                    };
+                    (c.url, c.username, c.password, trust)
+                }),
             _ => context
                 .block_on(secrets::lookup(account.id))
                 .map(|password| {
@@ -50,12 +58,15 @@ fn main() -> std::process::ExitCode {
                         account.url.clone(),
                         account.username.clone(),
                         password,
-                        false,
+                        account
+                            .certificate
+                            .clone()
+                            .map_or(Trust::System, Trust::Certificate),
                     )
                 }),
         };
-        let result = credentials.and_then(|(url, user, password, insecure)| {
-            let client = Client::new(&url, &user, &password, insecure);
+        let result = credentials.and_then(|(url, user, password, trust)| {
+            let client = Client::new(&url, &user, &password, &trust);
             sync::sync_account(&mut store, &client, account)
         });
         let error = match &result {

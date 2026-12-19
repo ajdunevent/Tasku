@@ -67,6 +67,8 @@ pub struct Account {
     pub home_url: String,
     pub last_sync: Option<DateTime<Utc>>,
     pub last_error: String,
+    /// A server certificate the user chose to trust, in DER.
+    pub certificate: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

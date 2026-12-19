@@ -7,7 +7,8 @@ use gtk::gio;
 
 use tasku::dates;
 use tasku::model::{Account, AccountKind, When};
-use tasku::{goa, secrets, sync};
+use tasku::tls::{self, Trust};
+use tasku::{caldav, goa, secrets, sync};
 
 use super::dialogs::{self, dialog_shell};
 use super::service_link;
@@ -26,6 +27,79 @@ fn status(account: &Account) -> String {
             .replace("{when}", &dates::format_when(When::Time(time), Utc::now())),
         None => gettext("Not synced yet"),
     }
+}
+
+fn host_of(url: &str) -> String {
+    url.split("://")
+        .nth(1)
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or(url)
+        .to_owned()
+}
+
+/// The fingerprint in two lines of 16 bytes, so it doesn't wrap mid-byte.
+fn fingerprint_lines(der: &[u8]) -> String {
+    let print = tls::fingerprint(der);
+    let (first, second) = print.split_at(16 * 3);
+    format!("{}\n{second}", first.trim_end_matches(':'))
+}
+
+/// Asks whether to trust the certificate `host` presented, showing the one
+/// trusted before when it changed.
+async fn ask_trust(
+    parent: &gtk::Widget,
+    host: &str,
+    certificate: &[u8],
+    old: Option<&[u8]>,
+) -> bool {
+    let mut body = match old {
+        Some(_) => gettext(
+            "The certificate of {host} has changed since you trusted it. Trust the new one only if you know why it changed.",
+        ),
+        None => gettext(
+            "{host} uses a certificate this device doesn’t trust. Trust it only if its fingerprint matches the one on your server.",
+        ),
+    }
+    .replace("{host}", host);
+    if let Some(old) = old {
+        body.push_str("\n\n");
+        body.push_str(&gettext("Previous SHA-256 fingerprint:"));
+        body.push('\n');
+        body.push_str(&fingerprint_lines(old));
+    }
+    body.push_str("\n\n");
+    body.push_str(&gettext("SHA-256 fingerprint:"));
+    body.push('\n');
+    body.push_str(&fingerprint_lines(certificate));
+    let dialog = adw::AlertDialog::builder()
+        .heading(gettext("Trust This Certificate?"))
+        .body(body)
+        .close_response("cancel")
+        .default_response("cancel")
+        .build();
+    dialog.add_response("cancel", &gettext("_Cancel"));
+    dialog.add_response("trust", &gettext("_Trust Certificate"));
+    dialog.set_response_appearance("trust", adw::ResponseAppearance::Destructive);
+    dialog.choose_future(Some(parent)).await == "trust"
+}
+
+/// Fetches and asks about the certificate of a server whose certificate
+/// was refused; the trusted certificate, if the user trusts it.
+async fn review_certificate(
+    parent: &gtk::Widget,
+    url: &str,
+    old: Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    let fetch = url.to_owned();
+    let certificate = gio::spawn_blocking(move || tls::server_certificate(&fetch))
+        .await
+        .ok()
+        .flatten()?;
+    ask_trust(parent, &host_of(url), &certificate, old.as_deref())
+        .await
+        .then_some(certificate)
 }
 
 fn kind_name(kind: AccountKind) -> String {
@@ -96,6 +170,47 @@ pub fn page(window: &Rc<Window>) -> adw::PreferencesPage {
                             .as_str(),
                         )
                         .build();
+                    if account.kind != AccountKind::Goa && account.last_error == caldav::UNTRUSTED {
+                        let review = gtk::Button::builder()
+                            .label(gettext("Review"))
+                            .tooltip_text(gettext("Review the Server’s Certificate"))
+                            .valign(gtk::Align::Center)
+                            .build();
+                        let weak = Rc::downgrade(&window);
+                        let fill = fill.clone();
+                        let account = account.clone();
+                        review.connect_clicked(move |button| {
+                            let weak = weak.clone();
+                            let fill = fill.clone();
+                            let account = account.clone();
+                            let button = button.clone();
+                            glib::spawn_future_local(async move {
+                                let Some(certificate) = review_certificate(
+                                    button.upcast_ref(),
+                                    &account.url,
+                                    account.certificate.clone(),
+                                )
+                                .await
+                                else {
+                                    return;
+                                };
+                                let Some(window) = weak.upgrade() else { return };
+                                if let Err(err) = window
+                                    .store
+                                    .borrow()
+                                    .set_account_certificate(account.id, &certificate)
+                                {
+                                    log::warn!("Could not trust the certificate: {err}");
+                                }
+                                window.changed();
+                                service_link::sync();
+                                if let Some(fill) = fill.upgrade() {
+                                    fill();
+                                }
+                            });
+                        });
+                        row.add_suffix(&review);
+                    }
                     let remove = gtk::Button::builder()
                         .icon_name("user-trash-symbolic")
                         .tooltip_text(gettext("Remove Account"))
@@ -451,6 +566,28 @@ fn refit(dialog: &adw::Dialog) {
     }
 }
 
+/// Shows a sign-in error where the user sees it.
+fn show_error(error: &gtk::Label, text: &str) {
+    error.set_label(text);
+    error.set_visible(true);
+    if let Some(dialog) = error
+        .ancestor(adw::Dialog::static_type())
+        .and_downcast::<adw::Dialog>()
+    {
+        refit(&dialog);
+    }
+}
+
+fn sign_in_error(err: &caldav::Error, url: &str) -> String {
+    match err {
+        caldav::Error::Http(404, _) => {
+            gettext("Nothing was found at {url}. Check the server address.").replace("{url}", url)
+        }
+        caldav::Error::Untrusted => gettext("The server’s certificate isn’t trusted."),
+        other => other.to_string(),
+    }
+}
+
 fn add_goa(
     window: &Rc<Window>,
     goa_account: goa::GoaAccount,
@@ -461,7 +598,12 @@ fn add_goa(
     glib::spawn_future_local(async move {
         let result = match goa::credentials(&goa_account.id).await {
             Ok(c) => gio::spawn_blocking(move || {
-                sync::verify(&c.url, &c.username, &c.password, c.accept_ssl_errors)
+                let trust = if c.accept_ssl_errors {
+                    Trust::Any
+                } else {
+                    Trust::System
+                };
+                sync::verify(&c.url, &c.username, &c.password, &trust).map_err(|e| e.to_string())
             })
             .await
             .unwrap_or_else(|_| Err("The check stopped unexpectedly".to_owned())),
@@ -480,6 +622,7 @@ fn add_goa(
                     home_url: home,
                     last_sync: None,
                     last_error: String::new(),
+                    certificate: None,
                 };
                 if let Err(err) = window.store.borrow().add_account(&account) {
                     log::warn!("Could not add the account: {err}");
@@ -550,43 +693,55 @@ fn add_account(parent: &impl IsA<gtk::Widget>, window: &Rc<Window>, kind: Accoun
         let username = user.text().trim().to_owned();
         let secret = password.text().to_string();
         if username.is_empty() || secret.is_empty() || url.ends_with("://") {
-            error.set_label(&gettext("Fill in every field"));
-            error.set_visible(true);
+            show_error(&error, &gettext("Fill in every field"));
             return;
         }
         done.set_sensitive(false);
         error.set_visible(false);
+        error.set_label("");
         let weak = weak.clone();
         let dialog_weak = dialog_weak.clone();
         let error = error.clone();
         let done = done.clone();
         let fill = fill.clone();
         glib::spawn_future_local(async move {
-            let (check_url, check_user, check_secret) =
-                (url.clone(), username.clone(), secret.clone());
-            let result = gio::spawn_blocking(move || {
-                sync::verify(&check_url, &check_user, &check_secret, false)
-            })
-            .await
-            .unwrap_or_else(|_| Err("The check stopped unexpectedly".to_owned()));
-            let Some(window) = weak.upgrade() else { return };
-            let home = match result {
-                Ok(home) => home,
-                Err(err) => {
-                    error.set_label(&err);
-                    error.set_visible(true);
-                    done.set_sensitive(true);
-                    return;
+            let mut trust = Trust::System;
+            let home = loop {
+                let (check_url, check_user, check_secret, check_trust) =
+                    (url.clone(), username.clone(), secret.clone(), trust.clone());
+                let result = gio::spawn_blocking(move || {
+                    sync::verify(&check_url, &check_user, &check_secret, &check_trust)
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    Err(caldav::Error::Network(
+                        "The check stopped unexpectedly".to_owned(),
+                    ))
+                });
+                match result {
+                    Ok(home) => break home,
+                    Err(caldav::Error::Untrusted)
+                        if trust == Trust::System && kind != AccountKind::TasksOrg =>
+                    {
+                        if let Some(certificate) =
+                            review_certificate(done.upcast_ref(), &url, None).await
+                        {
+                            trust = Trust::Certificate(certificate);
+                            continue;
+                        }
+                        show_error(&error, &sign_in_error(&caldav::Error::Untrusted, &url));
+                        done.set_sensitive(true);
+                        return;
+                    }
+                    Err(err) => {
+                        show_error(&error, &sign_in_error(&err, &url));
+                        done.set_sensitive(true);
+                        return;
+                    }
                 }
             };
-            let host = url
-                .split("://")
-                .nth(1)
-                .unwrap_or(&url)
-                .split('/')
-                .next()
-                .unwrap_or(&url)
-                .to_owned();
+            let Some(window) = weak.upgrade() else { return };
+            let host = host_of(&url);
             let name = match kind {
                 AccountKind::TasksOrg => gettext("Tasks.org"),
                 _ => format!("{username}@{host}"),
@@ -601,21 +756,25 @@ fn add_account(parent: &impl IsA<gtk::Widget>, window: &Rc<Window>, kind: Accoun
                 home_url: home,
                 last_sync: None,
                 last_error: String::new(),
+                certificate: match trust {
+                    Trust::Certificate(certificate) => Some(certificate),
+                    _ => None,
+                },
             };
             let id = match window.store.borrow().add_account(&account) {
                 Ok(id) => id,
                 Err(err) => {
-                    error.set_label(&err.to_string());
-                    error.set_visible(true);
+                    show_error(&error, &err.to_string());
                     done.set_sensitive(true);
                     return;
                 }
             };
             if let Err(err) = secrets::store(id, &name, &secret).await {
                 let _ = window.store.borrow().delete_account(id);
-                error
-                    .set_label(&gettext("The password could not be saved: {}").replace("{}", &err));
-                error.set_visible(true);
+                show_error(
+                    &error,
+                    &gettext("The password could not be saved: {}").replace("{}", &err),
+                );
                 done.set_sensitive(true);
                 return;
             }

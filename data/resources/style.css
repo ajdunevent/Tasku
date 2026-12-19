@@ -309,3 +309,8 @@ window.reminder-popup {
   background-color: var(--window-bg-color);
   border-radius: 12px;
 }
+
+.drop-line {
+  background-color: var(--accent-bg-color);
+  border-radius: 1px;
+}

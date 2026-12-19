@@ -12,7 +12,7 @@ use crate::model::{
 
 pub type Result<T> = rusqlite::Result<T>;
 
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 
 const MIGRATION_3: &str = "
 CREATE TABLE notifications (
@@ -72,6 +72,10 @@ CREATE TABLE attachments (
 
 const MIGRATION_6: &str = "
 ALTER TABLE notifications ADD COLUMN location INTEGER NOT NULL DEFAULT 0;
+";
+
+const MIGRATION_9: &str = "
+ALTER TABLE accounts ADD COLUMN certificate BLOB;
 ";
 
 const MIGRATION_8: &str = "
@@ -275,6 +279,9 @@ impl Store {
         }
         if version < 8 {
             self.conn.execute_batch(MIGRATION_8)?;
+        }
+        if version < 9 {
+            self.conn.execute_batch(MIGRATION_9)?;
         }
         if version < SCHEMA_VERSION {
             self.conn
@@ -1108,11 +1115,12 @@ fn account_from_row(row: &Row) -> Result<Account> {
         home_url: row.get(6)?,
         last_sync: time(row.get(7)?),
         last_error: row.get(8)?,
+        certificate: row.get(9)?,
     })
 }
 
 const ACCOUNT_COLUMNS: &str =
-    "id, kind, name, url, username, goa_id, home_url, last_sync, last_error";
+    "id, kind, name, url, username, goa_id, home_url, last_sync, last_error, certificate";
 
 impl Store {
     pub fn accounts(&self) -> Result<Vec<Account>> {
@@ -1134,14 +1142,15 @@ impl Store {
 
     pub fn add_account(&self, account: &Account) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO accounts (kind, name, url, username, goa_id, home_url) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO accounts (kind, name, url, username, goa_id, home_url, certificate) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 account.kind.as_str(),
                 account.name,
                 account.url,
                 account.username,
                 account.goa_id,
-                account.home_url
+                account.home_url,
+                account.certificate
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -1192,6 +1201,15 @@ impl Store {
         self.conn.execute(
             "UPDATE accounts SET home_url = ?2 WHERE id = ?1",
             params![id, home],
+        )?;
+        Ok(())
+    }
+
+    /// Trusts `certificate` for the account and clears its last error.
+    pub fn set_account_certificate(&self, id: i64, certificate: &[u8]) -> Result<()> {
+        self.conn.execute(
+            "UPDATE accounts SET certificate = ?2, last_error = '' WHERE id = ?1",
+            params![id, certificate],
         )?;
         Ok(())
     }

@@ -41,6 +41,11 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.1.3" date="2026-12-18">
+      <description>
+        <p>Tasks can be dragged in every view except Recently Modified: dragging sideways makes a task a subtask or moves it out of one, and dropping it under another heading changes its due date, start date, priority, or list. Signing in to a CalDAV server with a self-signed certificate offers to trust that certificate, and sign-in errors now show on phones.</p>
+      </description>
+    </release>
     <release version="0.1.2" date="2026-12-17">
       <description>
         <p>Tapping a reminder no longer opens Tasku's window: the background service now receives notification actions, and on Phosh a reminder opens in its own dimmed view. Reminders on Phosh no longer get stuck in the tray or appear twice after being tapped.</p>

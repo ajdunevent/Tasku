@@ -12,6 +12,11 @@ use tasku::query::{GroupKey, Item, View};
 use super::window::Window;
 use super::{priority_class, priority_name, symbols};
 
+/// The width of one level of subtasks.
+pub const INDENT: i32 = 24;
+/// The row's start padding, where a drop line at depth 0 begins.
+const LINE_START: i32 = 12;
+
 mod imp {
     use super::*;
 
@@ -21,6 +26,7 @@ mod imp {
         pub indent: RefCell<Option<gtk::Box>>,
         pub expander: RefCell<Option<gtk::Button>>,
         pub handle: RefCell<Option<gtk::Image>>,
+        pub drop_line: RefCell<Option<gtk::Box>>,
         pub check: RefCell<Option<gtk::CheckButton>>,
         pub title: RefCell<Option<gtk::Label>>,
         pub due: RefCell<Option<gtk::Label>>,
@@ -211,7 +217,7 @@ impl TaskRow {
         task_box.append(&expander);
         let handle = gtk::Image::builder()
             .icon_name("list-drag-handle-symbolic")
-            .tooltip_text(gettext("Drag to Reorder"))
+            .tooltip_text(gettext("Drag to Move"))
             .valign(gtk::Align::Center)
             .css_classes(["drag-handle"])
             .build();
@@ -250,7 +256,18 @@ impl TaskRow {
 
         row.append(&header);
         row.append(&completed);
-        row.append(&task_box);
+        let drop_line = gtk::Box::builder()
+            .height_request(2)
+            .margin_end(LINE_START)
+            .hexpand(true)
+            .can_target(false)
+            .visible(false)
+            .css_classes(["drop-line"])
+            .build();
+        let overlay = gtk::Overlay::builder().child(&task_box).build();
+        overlay.add_overlay(&drop_line);
+        row.append(&overlay);
+        imp.drop_line.replace(Some(drop_line));
         imp.header.replace(Some(header));
         imp.completed.replace(Some(completed));
         imp.task_box.replace(Some(task_box));
@@ -299,31 +316,89 @@ impl TaskRow {
         let source = gtk::DragSource::new();
         source.set_actions(gtk::gdk::DragAction::MOVE);
         let weak = self.downgrade();
-        source.connect_prepare(move |source, _, _| {
+        let handle_weak = handle.downgrade();
+        source.connect_prepare(move |source, x, y| {
             let row = weak.upgrade()?;
             let id = row.imp().task_id.get()?;
+            let window = row.window()?;
+            let start = handle_weak
+                .upgrade()
+                .and_then(|handle| {
+                    handle.compute_point(&row, &gtk::graphene::Point::new(x as f32, y as f32))
+                })
+                .map_or(x, |point| f64::from(point.x()));
+            window.begin_drag(id, start);
             let paintable = gtk::WidgetPaintable::new(Some(&row));
             source.set_icon(Some(&paintable), 0, 0);
             Some(gtk::gdk::ContentProvider::for_value(&id.to_value()))
+        });
+        let weak = self.downgrade();
+        source.connect_drag_end(move |_, _, _| {
+            if let Some(window) = weak.upgrade().and_then(|row| row.window()) {
+                window.end_drag();
+            }
         });
         handle.add_controller(source);
 
         let target = gtk::DropTarget::new(i64::static_type(), gtk::gdk::DragAction::MOVE);
         let weak = self.downgrade();
-        target.connect_drop(move |_, value, _, y| {
+        target.connect_motion(move |_, x, y| {
+            let Some(row) = weak.upgrade() else {
+                return gtk::gdk::DragAction::empty();
+            };
+            row.show_drop(x, y);
+            gtk::gdk::DragAction::MOVE
+        });
+        let weak = self.downgrade();
+        target.connect_leave(move |_| {
+            if let Some(row) = weak.upgrade() {
+                row.hide_drop();
+            }
+        });
+        let weak = self.downgrade();
+        target.connect_drop(move |_, _, x, y| {
             let Some(row) = weak.upgrade() else {
                 return false;
             };
-            let (Ok(dragged), Some(id), Some(window)) =
-                (value.get::<i64>(), row.imp().task_id.get(), row.window())
-            else {
+            row.hide_drop();
+            let (Some(id), Some(window)) = (row.imp().task_id.get(), row.window()) else {
                 return false;
             };
             let after = y > f64::from(row.height()) / 2.0;
-            glib::idle_add_local_once(move || window.move_task(dragged, id, after));
+            glib::idle_add_local_once(move || window.drop_task(id, after, x));
             true
         });
         task_box.add_controller(target);
+    }
+
+    /// Draws the line where the dragged task would land, at its depth.
+    fn show_drop(&self, x: f64, y: f64) {
+        let imp = self.imp();
+        let (Some(id), Some(window), Some(line)) = (
+            imp.task_id.get(),
+            self.window(),
+            imp.drop_line.borrow().clone(),
+        ) else {
+            return;
+        };
+        let after = y > f64::from(self.height()) / 2.0;
+        let Some(spot) = window.drop_position(id, after, x) else {
+            line.set_visible(false);
+            return;
+        };
+        line.set_valign(if after {
+            gtk::Align::End
+        } else {
+            gtk::Align::Start
+        });
+        line.set_margin_start(LINE_START + spot.depth as i32 * INDENT);
+        line.set_visible(true);
+    }
+
+    fn hide_drop(&self) {
+        if let Some(line) = self.imp().drop_line.borrow().as_ref() {
+            line.set_visible(false);
+        }
     }
 
     pub fn bind(&self, item: &Item, window: &Window, list_item: &gtk::ListItem) {
@@ -374,7 +449,7 @@ impl TaskRow {
                     .borrow()
                     .as_ref()
                     .unwrap()
-                    .set_width_request(*depth as i32 * 24);
+                    .set_width_request(*depth as i32 * INDENT);
 
                 let children = data.children_of(*id);
                 let expander = imp.expander.borrow().clone().unwrap();
@@ -444,7 +519,7 @@ impl TaskRow {
                     .borrow()
                     .as_ref()
                     .unwrap()
-                    .set_visible(window.can_reorder());
+                    .set_visible(window.can_drag());
                 if window.is_selected(*id) {
                     task_box.add_css_class("selected-task");
                 } else {

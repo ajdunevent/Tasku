@@ -679,10 +679,220 @@ pub fn new_task_defaults(view: View, task: &mut Task, today: NaiveDate) {
     }
 }
 
+/// Where a dragged task lands among the visible `items`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropSpot {
+    pub parent: Option<i64>,
+    /// The sibling it goes after, or none to go first among its siblings.
+    pub after: Option<i64>,
+    /// The heading it was dropped under.
+    pub group: Option<GroupKey>,
+    pub depth: u32,
+}
+
+/// `items` without `dragged` and the subtasks shown under it.
+fn without_dragged(items: &[Item], dragged: i64) -> Vec<Item> {
+    let mut out = Vec::with_capacity(items.len());
+    let mut skipping: Option<u32> = None;
+    for item in items {
+        if let Item::Task { id, depth } = item {
+            if let Some(level) = skipping {
+                if *depth > level {
+                    continue;
+                }
+                skipping = None;
+            }
+            if *id == dragged {
+                skipping = Some(*depth);
+                continue;
+            }
+        } else {
+            skipping = None;
+        }
+        out.push(item.clone());
+    }
+    out
+}
+
+fn task_at(items: &[Item], index: usize) -> Option<(i64, u32)> {
+    match items.get(index) {
+        Some(Item::Task { id, depth }) => Some((*id, *depth)),
+        _ => None,
+    }
+}
+
+/// The task above `index` that a task at `depth` would be a subtask of.
+fn parent_above(items: &[Item], index: usize, depth: u32) -> Option<i64> {
+    if depth == 0 {
+        return None;
+    }
+    for item in items[..index].iter().rev() {
+        match item {
+            Item::Task { id, depth: d } if *d < depth => return (*d == depth - 1).then_some(*id),
+            Item::Task { .. } => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Drops `dragged` next to `target`, after it or before it, `shift`
+/// indent steps from where it started, kept within what the rows around
+/// it allow, as the Android app does.
+pub fn drop_position(
+    items: &[Item],
+    data: &Data,
+    dragged: i64,
+    target: i64,
+    after: bool,
+    shift: i32,
+) -> Option<DropSpot> {
+    let start = items.iter().find_map(|item| match item {
+        Item::Task { id, depth } if *id == dragged => Some(*depth),
+        _ => None,
+    })?;
+    let items = without_dragged(items, dragged);
+    let at = items
+        .iter()
+        .position(|item| matches!(item, Item::Task { id, .. } if *id == target))?;
+    let index = at + usize::from(after);
+    let completed = data.tasks.get(&dragged).is_some_and(Task::is_completed);
+    let (max, min) = limits(&items, data, index, completed);
+    let depth = (i64::from(start) + i64::from(shift)).clamp(i64::from(min), i64::from(max)) as u32;
+    let parent = parent_above(&items, index, depth);
+    let after_sibling = items[..index].iter().rev().find_map(|item| match item {
+        Item::Task { id, depth: d } if *d <= depth => Some((*d == depth).then_some(*id)),
+        Item::Task { .. } => None,
+        _ => Some(None),
+    });
+    let group = items[..index].iter().rev().find_map(|item| match item {
+        Item::Header { key, .. } => Some(key.clone()),
+        _ => None,
+    });
+    Some(DropSpot {
+        parent,
+        after: after_sibling.flatten(),
+        group,
+        depth,
+    })
+}
+
+/// The deepest and shallowest depth a task can take at `index`.
+fn limits(items: &[Item], data: &Data, index: usize, completed: bool) -> (u32, u32) {
+    let Some((_, above)) = index.checked_sub(1).and_then(|i| task_at(items, i)) else {
+        return (0, 0);
+    };
+    let mut max = above + 1;
+    while max > 0
+        && !completed
+        && parent_above(items, index, max)
+            .and_then(|id| data.tasks.get(&id))
+            .is_some_and(Task::is_completed)
+    {
+        max -= 1;
+    }
+    let min = task_at(items, index).map_or(0, |(_, below)| below);
+    (max, min.min(max))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::local_instant;
+
+    fn drop_data(completed: &[i64]) -> Data {
+        let mut data = Data::default();
+        for id in 1..=6 {
+            let mut t = task(id, "t");
+            if completed.contains(&id) {
+                t.completed = Some(Utc::now());
+            }
+            data.tasks.insert(id, t);
+        }
+        data
+    }
+
+    fn rows(rows: &[(i64, u32)]) -> Vec<Item> {
+        rows.iter()
+            .map(|(id, depth)| Item::Task {
+                id: *id,
+                depth: *depth,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn drop_indents_under_the_row_above() {
+        let items = rows(&[(1, 0), (2, 0), (3, 0)]);
+        let data = drop_data(&[]);
+        let drop = drop_position(&items, &data, 3, 2, true, 1).unwrap();
+        assert_eq!((drop.parent, drop.after, drop.depth), (Some(2), None, 1));
+        let drop = drop_position(&items, &data, 3, 2, true, 5).unwrap();
+        assert_eq!(drop.depth, 1);
+        let drop = drop_position(&items, &data, 3, 1, false, 1).unwrap();
+        assert_eq!((drop.parent, drop.depth), (None, 0));
+    }
+
+    #[test]
+    fn drop_keeps_rows_below_attached() {
+        let items = rows(&[(1, 0), (2, 1), (3, 1), (4, 0)]);
+        let data = drop_data(&[]);
+        let drop = drop_position(&items, &data, 4, 2, true, -3).unwrap();
+        assert_eq!((drop.parent, drop.after, drop.depth), (Some(1), Some(2), 1));
+    }
+
+    #[test]
+    fn drop_after_a_parent_skips_its_subtasks_when_outdented() {
+        let items = rows(&[(1, 0), (2, 1), (3, 0), (4, 0)]);
+        let data = drop_data(&[]);
+        let drop = drop_position(&items, &data, 4, 1, true, 0).unwrap();
+        assert_eq!((drop.parent, drop.after, drop.depth), (Some(1), None, 1));
+        let drop = drop_position(&items, &data, 3, 1, true, 0).unwrap();
+        assert_eq!(drop.depth, 1);
+    }
+
+    #[test]
+    fn drop_moves_subtasks_along() {
+        let items = rows(&[(1, 0), (2, 0), (3, 1), (4, 0)]);
+        let data = drop_data(&[]);
+        let drop = drop_position(&items, &data, 2, 4, true, 0).unwrap();
+        assert_eq!((drop.parent, drop.after, drop.depth), (None, Some(4), 0));
+        assert!(drop_position(&items, &data, 2, 3, true, 0).is_none());
+    }
+
+    #[test]
+    fn drop_never_goes_under_a_completed_task() {
+        let items = rows(&[(1, 0), (2, 0)]);
+        let data = drop_data(&[1]);
+        let drop = drop_position(&items, &data, 2, 1, true, 1).unwrap();
+        assert_eq!(drop.depth, 0);
+        let data = drop_data(&[1, 2]);
+        assert_eq!(
+            drop_position(&items, &data, 2, 1, true, 1).unwrap().depth,
+            1
+        );
+    }
+
+    #[test]
+    fn drop_reports_the_heading() {
+        let items = vec![
+            Item::Header {
+                key: GroupKey::NoDate,
+                count: 1,
+            },
+            Item::Task { id: 1, depth: 0 },
+            Item::Header {
+                key: GroupKey::Overdue,
+                count: 1,
+            },
+            Item::Task { id: 2, depth: 0 },
+        ];
+        let data = drop_data(&[]);
+        let drop = drop_position(&items, &data, 2, 1, true, 1).unwrap();
+        assert_eq!((drop.group, drop.parent), (Some(GroupKey::NoDate), Some(1)));
+        let drop = drop_position(&items, &data, 1, 2, false, 1).unwrap();
+        assert_eq!((drop.group, drop.depth), (Some(GroupKey::Overdue), 0));
+    }
 
     fn task(id: i64, title: &str) -> Task {
         let mut task = Task::new(1, title);

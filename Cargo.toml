@@ -1,6 +1,6 @@
 [package]
 name = "tasku"
-version = "0.1.2"
+version = "0.1.3"
 authors = ["AJ <aj@dunevent.net>"]
 edition = "2024"
 rust-version = "1.89"
@@ -50,5 +50,9 @@ oo7 = { version = "0.7", default-features = false, features = ["native_crypto", 
 quick-xml = "0.42"
 rrule = "0.14"
 rusqlite = "0.44"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
+rustls-pki-types = "1"
+rustls-platform-verifier = "0.7"
+sha2 = "0.11"
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
 uuid = { version = "1", features = ["v4"] }

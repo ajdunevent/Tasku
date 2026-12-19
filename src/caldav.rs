@@ -7,6 +7,10 @@ use quick_xml::NsReader;
 use quick_xml::events::Event;
 use quick_xml::name::ResolveResult;
 use ureq::http::{Method, Request};
+use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::transport::{Connector, TcpConnector};
+
+use crate::tls::{PinnedConnector, Trust};
 
 const DAV: &str = "DAV:";
 const CALDAV: &str = "urn:ietf:params:xml:ns:caldav";
@@ -22,7 +26,12 @@ pub enum Error {
     Http(u16, String),
     /// The server's answer was not what CalDAV allows.
     Protocol(String),
+    /// The server's certificate is not one the account trusts.
+    Untrusted,
 }
+
+/// How [`Error::Untrusted`] reads, as kept in an account's last error.
+pub const UNTRUSTED: &str = "The server’s certificate is not trusted";
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -31,6 +40,7 @@ impl std::fmt::Display for Error {
             Self::Network(message) => write!(f, "{message}"),
             Self::Http(status, url) => write!(f, "The server answered {status} for {url}"),
             Self::Protocol(message) => write!(f, "{message}"),
+            Self::Untrusted => f.write_str(UNTRUSTED),
         }
     }
 }
@@ -290,12 +300,10 @@ struct Reply {
 }
 
 impl Client {
-    /// `insecure` accepts any certificate, for accounts set up that way in
-    /// Online Accounts.
-    pub fn new(url: &str, user: &str, password: &str, insecure: bool) -> Self {
+    pub fn new(url: &str, user: &str, password: &str, trust: &Trust) -> Self {
         let tls = ureq::tls::TlsConfig::builder()
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-            .disable_verification(insecure)
+            .disable_verification(*trust == Trust::Any)
             .build();
         let config = ureq::Agent::config_builder()
             .allow_non_standard_methods(true)
@@ -306,8 +314,22 @@ impl Client {
             .user_agent(format!("Tasku/{}", crate::config::VERSION))
             .tls_config(tls)
             .build();
+        let agent = match trust {
+            Trust::Certificate(certificate) => match PinnedConnector::new(certificate.clone()) {
+                Ok(pinned) => ureq::Agent::with_parts(
+                    config,
+                    TcpConnector::default().chain(pinned),
+                    DefaultResolver::default(),
+                ),
+                Err(err) => {
+                    log::warn!("Could not set up the trusted certificate: {err}");
+                    config.into()
+                }
+            },
+            _ => config.into(),
+        };
         Self {
-            agent: config.into(),
+            agent,
             auth: format!("Basic {}", base64(format!("{user}:{password}").as_bytes())),
             base: url.trim().to_owned(),
         }
@@ -350,10 +372,13 @@ impl Client {
             let request = builder
                 .body(body.unwrap_or("").to_owned())
                 .map_err(|e| Error::Protocol(e.to_string()))?;
-            let response = self
-                .agent
-                .run(request)
-                .map_err(|e| Error::Network(e.to_string()))?;
+            let response = self.agent.run(request).map_err(|e| {
+                if crate::tls::is_untrusted(&e) {
+                    Error::Untrusted
+                } else {
+                    Error::Network(e.to_string())
+                }
+            })?;
             let status = response.status().as_u16();
             let header = |name: &str| {
                 response
