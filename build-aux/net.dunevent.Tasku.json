@@ -16,6 +16,7 @@
         "--socket=pulseaudio",
         "--talk-name=org.gnome.OnlineAccounts",
         "--talk-name=org.gnome.evolution.dataserver.Sources5",
+        "--system-talk-name=org.freedesktop.login1",
         "--talk-name=org.gnome.Settings",
         "--talk-name=org.sigxcpu.Feedback",
         "--talk-name=org.mobian_project.CallAudio",

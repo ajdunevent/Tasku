@@ -60,18 +60,24 @@ fn app_action(name: &str) -> String {
 }
 
 /// `reason` leads the body, for reminders that are not about a time.
-pub fn reminder(task: &Task, reason: Option<&str>, persistent: bool) -> Content {
+/// `locked` shows the discreet title, if there is one, and no notes.
+pub fn reminder(task: &Task, reason: Option<&str>, persistent: bool, locked: bool) -> Content {
+    let discreet = locked && !task.discreet_title.trim().is_empty();
     let mut body: Vec<String> = reason.map(str::to_owned).into_iter().collect();
     if let Some(due) = task.due {
         body.push(gettext("Due {when}").replace("{when}", &dates::format_when(due, Utc::now())));
     }
-    if let Some(line) = crate::markdown::first_line(&task.notes) {
+    if !discreet && let Some(line) = crate::markdown::first_line(&task.notes) {
         body.push(line);
     }
     let target = task.id.to_variant();
     Content {
         id: id(task.id),
-        title: crate::markdown::display_plain(&task.title),
+        title: crate::markdown::display_plain(if discreet {
+            &task.discreet_title
+        } else {
+            &task.title
+        }),
         body: body.join("\n"),
         priority: task.priority,
         default_action: app_action(action::SHOW_REMINDERS),
@@ -98,12 +104,18 @@ pub fn reminder(task: &Task, reason: Option<&str>, persistent: bool) -> Content 
     }
 }
 
-pub fn summary(tasks: &[&Task], persistent: bool) -> Content {
+pub fn summary(tasks: &[&Task], persistent: bool, locked: bool) -> Content {
     let count = tasks.len();
     let mut lines: Vec<String> = tasks
         .iter()
         .take(SUMMARY_LINES)
-        .map(|task| crate::markdown::display_plain(&task.title))
+        .map(|task| {
+            crate::markdown::display_plain(if locked {
+                task.public_title()
+            } else {
+                &task.title
+            })
+        })
         .collect();
     if count > SUMMARY_LINES {
         let more = count - SUMMARY_LINES;
@@ -312,6 +324,23 @@ pub fn withdraw(app: &gio::Application, id: &str) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn locked_reminders_use_the_discreet_title() {
+        let mut task = Task::new(1, "Consult divorce attorney");
+        task.notes = "Bring the papers".into();
+        assert_eq!(
+            reminder(&task, None, false, true).title,
+            "Consult divorce attorney"
+        );
+        task.discreet_title = "Schedule a meeting with Mr. Gregg".into();
+        let locked = reminder(&task, None, false, true);
+        assert_eq!(locked.title, "Schedule a meeting with Mr. Gregg");
+        assert!(!locked.body.contains("papers"));
+        let unlocked = reminder(&task, None, false, false);
+        assert_eq!(unlocked.title, "Consult divorce attorney");
+        assert!(unlocked.body.contains("papers"));
+    }
+
     fn task(id: i64, title: &str, priority: Priority) -> Task {
         let mut task = Task::new(1, title);
         task.id = id;
@@ -322,7 +351,7 @@ mod tests {
     #[test]
     fn portal_notification_has_hints_and_buttons() {
         let task = task(7, "Water plants", Priority::High);
-        let value = portal_notification(&reminder(&task, None, true));
+        let value = portal_notification(&reminder(&task, None, true, false));
         let dict = glib::VariantDict::new(Some(&value));
         assert_eq!(
             dict.lookup::<Vec<String>>("display-hint").unwrap(),
@@ -341,7 +370,7 @@ mod tests {
         let icon = dict.lookup_value("icon", None).unwrap();
         assert_eq!(icon.child_value(0).str(), Some("bytes"));
 
-        let value = portal_notification(&reminder(&task, None, false));
+        let value = portal_notification(&reminder(&task, None, false, false));
         let dict = glib::VariantDict::new(Some(&value));
         assert!(!dict.contains("display-hint"));
     }
@@ -359,7 +388,7 @@ mod tests {
             })
             .collect();
         let refs: Vec<&Task> = tasks.iter().collect();
-        let content = summary(&refs, false);
+        let content = summary(&refs, false, false);
         assert_eq!(content.title, "7 Tasks");
         assert_eq!(content.body.lines().count(), SUMMARY_LINES + 1);
         assert!(content.body.ends_with("and 2 more"));

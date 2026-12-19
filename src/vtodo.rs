@@ -9,6 +9,7 @@ use crate::model::{Alarm, AlarmKind, Priority, Task, When, local_instant};
 
 const PRODID: &str = "-//Tasku//Tasku//EN";
 const SORT_ORDER: &str = "X-APPLE-SORT-ORDER";
+const DISCREET_TITLE: &str = "X-TASKU-DISCREET-TITLE";
 const HIDE_SUBTASKS: &str = "X-OC-HIDESUBTASKS";
 
 /// The synced fields of a task.
@@ -16,6 +17,7 @@ const HIDE_SUBTASKS: &str = "X-OC-HIDESUBTASKS";
 pub struct Fields {
     pub uid: String,
     pub title: String,
+    pub discreet_title: String,
     pub notes: String,
     pub priority: Priority,
     pub due: Option<When>,
@@ -43,6 +45,7 @@ impl Fields {
         Self {
             uid: task.uid.clone(),
             title: task.title.clone(),
+            discreet_title: task.discreet_title.clone(),
             notes: task.notes.clone(),
             priority: task.priority,
             due: task.due,
@@ -321,6 +324,10 @@ pub fn read(text: &str) -> Option<Fields> {
             .map(|p| p.value.trim().to_owned())
             .unwrap_or_default(),
         title: todo.prop("SUMMARY").map(Property::text).unwrap_or_default(),
+        discreet_title: todo
+            .prop(DISCREET_TITLE)
+            .map(Property::text)
+            .unwrap_or_default(),
         notes: todo
             .prop("DESCRIPTION")
             .map(Property::text)
@@ -402,6 +409,10 @@ pub fn write(base: Option<&str>, fields: &Fields, now: DateTime<Utc>) -> String 
         );
     }
     todo.set_text("SUMMARY", Some(&fields.title));
+    todo.set_text(
+        DISCREET_TITLE,
+        Some(fields.discreet_title.as_str()).filter(|title| !title.is_empty()),
+    );
     todo.set_text(
         "DESCRIPTION",
         Some(&fields.notes)
@@ -530,6 +541,11 @@ pub fn merge(base: &Fields, local: &Fields, remote: &Fields) -> Fields {
     Fields {
         uid: remote.uid.clone(),
         title: pick(&base.title, &local.title, &remote.title),
+        discreet_title: pick(
+            &base.discreet_title,
+            &local.discreet_title,
+            &remote.discreet_title,
+        ),
         notes: pick(&base.notes, &local.notes, &remote.notes),
         priority: pick(&base.priority, &local.priority, &remote.priority),
         due: pick(&base.due, &local.due, &remote.due),
@@ -573,6 +589,7 @@ mod tests {
         Fields {
             uid: "u1".into(),
             title: "Buy milk, eggs; bread".into(),
+            discreet_title: "Errands; shop".into(),
             notes: "Two lines\nhere".into(),
             priority: Priority::High,
             due: Some(When::Date(date(2026, 12, 20))),

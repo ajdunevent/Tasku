@@ -41,6 +41,11 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.1.4" date="2026-12-18">
+      <description>
+        <p>Tasks can have a discreet title, which is read aloud by voice alerts and shown in notifications while the screen is locked. It syncs with CalDAV servers and is kept by the Tasks.org Android app.</p>
+      </description>
+    </release>
     <release version="0.1.3" date="2026-12-18">
       <description>
         <p>Tasks can be dragged in every view except Recently Modified: dragging sideways makes a task a subtask or moves it out of one, and dropping it under another heading changes its due date, start date, priority, or list. Signing in to a CalDAV server with a self-signed certificate offers to trust that certificate, and sign-in errors now show on phones.</p>

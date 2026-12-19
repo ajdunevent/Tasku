@@ -10,13 +10,14 @@ use super::move_buttons;
 use super::window::Window;
 
 /// Parts of the task editor, by settings key. Rows share cards with their neighbors.
-pub const ITEMS: [(&str, bool); 14] = [
+pub const ITEMS: [(&str, bool); 15] = [
     ("due", true),
     ("start", true),
     ("priority", true),
     ("repeat", true),
     ("list", true),
     ("tags", true),
+    ("discreet", true),
     ("reminders", false),
     ("location", true),
     ("notes", false),
@@ -35,6 +36,7 @@ fn label(key: &str) -> String {
         "repeat" => gettext("Repeat"),
         "list" => gettext("List"),
         "tags" => gettext("Tags"),
+        "discreet" => gettext("Discreet Title"),
         "reminders" => gettext("Reminders"),
         "location" => gettext("Location"),
         "notes" => gettext("Notes"),

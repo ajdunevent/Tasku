@@ -496,6 +496,7 @@ fn apply_fields(task: &mut Task, fields: &Fields) {
     let reminders_moved = task.due != fields.due || task.start != fields.start;
     task.title = fields.title.clone();
     task.notes = fields.notes.clone();
+    task.discreet_title = fields.discreet_title.clone();
     task.priority = fields.priority;
     task.due = fields.due;
     task.start = fields.start;

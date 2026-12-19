@@ -12,7 +12,7 @@ use crate::model::{
 
 pub type Result<T> = rusqlite::Result<T>;
 
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
 
 const MIGRATION_3: &str = "
 CREATE TABLE notifications (
@@ -72,6 +72,10 @@ CREATE TABLE attachments (
 
 const MIGRATION_6: &str = "
 ALTER TABLE notifications ADD COLUMN location INTEGER NOT NULL DEFAULT 0;
+";
+
+const MIGRATION_10: &str = "
+ALTER TABLE tasks ADD COLUMN discreet_title TEXT NOT NULL DEFAULT '';
 ";
 
 const MIGRATION_9: &str = "
@@ -175,7 +179,7 @@ CREATE TABLE pending_deletes (
 
 const TASK_COLUMNS: &str = "id, uid, list_id, parent_id, title, notes, priority, due, start, \
     recurrence, repeat_from, created, modified, completed, deleted, collapsed, sort_order, \
-    reminder_last";
+    reminder_last, discreet_title";
 
 pub struct Store {
     conn: Connection,
@@ -224,6 +228,7 @@ fn task_from_row(row: &Row) -> Result<Task> {
         collapsed: row.get(15)?,
         sort_order: row.get(16)?,
         reminder_last: time(row.get(17)?),
+        discreet_title: row.get(18)?,
     })
 }
 
@@ -282,6 +287,9 @@ impl Store {
         }
         if version < 9 {
             self.conn.execute_batch(MIGRATION_9)?;
+        }
+        if version < 10 {
+            self.conn.execute_batch(MIGRATION_10)?;
         }
         if version < SCHEMA_VERSION {
             self.conn
@@ -422,7 +430,7 @@ impl Store {
         self.conn.execute(
             &format!(
                 "INSERT INTO tasks ({TASK_COLUMNS}) VALUES \
-                 (NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+                 (NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
             ),
             params![
                 task.uid,
@@ -442,6 +450,7 @@ impl Store {
                 task.collapsed,
                 task.sort_order,
                 task.reminder_last.map(|t| t.timestamp()),
+                task.discreet_title,
             ],
         )?;
         task.id = self.conn.last_insert_rowid();
@@ -468,7 +477,7 @@ impl Store {
             "UPDATE tasks SET uid = ?2, list_id = ?3, parent_id = ?4, title = ?5, notes = ?6, \
              priority = ?7, due = ?8, start = ?9, recurrence = ?10, repeat_from = ?11, \
              created = ?12, modified = ?13, completed = ?14, deleted = ?15, collapsed = ?16, \
-             sort_order = ?17, reminder_last = ?18 WHERE id = ?1",
+             sort_order = ?17, reminder_last = ?18, discreet_title = ?19 WHERE id = ?1",
             params![
                 task.id,
                 task.uid,
@@ -488,6 +497,7 @@ impl Store {
                 task.collapsed,
                 task.sort_order,
                 task.reminder_last.map(|t| t.timestamp()),
+                task.discreet_title,
             ],
         )?;
         Ok(())
@@ -1293,11 +1303,11 @@ impl Store {
                 Ok((
                     task_from_row(row)?,
                     Remote {
-                        href: row.get(18)?,
-                        etag: row.get(19)?,
-                        vtodo: row.get(20)?,
-                        rev: row.get(21)?,
-                        synced_rev: row.get(22)?,
+                        href: row.get(19)?,
+                        etag: row.get(20)?,
+                        vtodo: row.get(21)?,
+                        rev: row.get(22)?,
+                        synced_rev: row.get(23)?,
                     },
                 ))
             })?

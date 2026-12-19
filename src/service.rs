@@ -85,6 +85,9 @@ pub struct Service {
     sync_timer: RefCell<Option<glib::SourceId>>,
     shown: RefCell<BTreeSet<i64>>,
     summary: Cell<Option<usize>>,
+    /// Whether the screen is locked, so reminders use discreet titles.
+    locked: Cell<bool>,
+    lock_watch: RefCell<Option<gio::SignalSubscription>>,
     first_show: Cell<bool>,
     tracker: RefCell<Option<Rc<Tracker>>>,
     tracked: RefCell<Vec<Place>>,
@@ -113,6 +116,8 @@ impl Service {
             sync_timer: RefCell::default(),
             shown: RefCell::default(),
             summary: Cell::new(None),
+            locked: Cell::new(false),
+            lock_watch: RefCell::new(None),
             first_show: Cell::new(true),
             tracker: RefCell::default(),
             tracked: RefCell::default(),
@@ -132,6 +137,7 @@ impl Service {
         settings::apply_display(&self.settings);
         self.setup_actions();
         quit_old_service();
+        self.watch_lock();
         let weak = Rc::downgrade(self);
         self.tracker.replace(Some(Tracker::new(move |fix| {
             if let Some(this) = weak.upgrade() {
@@ -181,6 +187,40 @@ impl Service {
         self.apply_eds();
     }
 
+    /// Posts every waiting reminder's notification again, replacing those
+    /// still showing.
+    fn renotify(&self) {
+        self.shown.borrow_mut().clear();
+        self.summary.set(None);
+        self.check();
+    }
+
+    /// Follows the session's lock state, which Phosh reports to logind.
+    fn watch_lock(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Some(session) = crate::lockscreen::session().await else {
+                log::debug!("The session's lock state is unavailable");
+                return;
+            };
+            let Some(this) = weak.upgrade() else { return };
+            this.set_locked(session.locked);
+            let weak = Rc::downgrade(&this);
+            let subscription = crate::lockscreen::watch(&session, move |locked| {
+                if let Some(this) = weak.upgrade() {
+                    this.set_locked(locked);
+                }
+            });
+            this.lock_watch.replace(Some(subscription));
+        });
+    }
+
+    fn set_locked(&self, locked: bool) {
+        if self.locked.replace(locked) != locked {
+            self.renotify();
+        }
+    }
+
     fn apply_eds(&self) {
         let urls: Vec<String> = self
             .store
@@ -223,15 +263,7 @@ impl Service {
             self.app.add_action(&action);
         };
         add(action::RELOAD, None, Box::new(|this, _| this.check()));
-        add(
-            action::RENOTIFY,
-            None,
-            Box::new(|this, _| {
-                this.shown.borrow_mut().clear();
-                this.summary.set(None);
-                this.check();
-            }),
-        );
+        add(action::RENOTIFY, None, Box::new(|this, _| this.renotify()));
         add(action::SYNC, None, Box::new(|this, _| this.sync()));
         add(
             action::SYNC_SOON,
@@ -482,7 +514,7 @@ impl Service {
                 let reason = self.reasons.borrow().get(id).cloned();
                 notify::send(
                     &self.app,
-                    &notify::reminder(&tasks[id], reason.as_deref(), persistent),
+                    &notify::reminder(&tasks[id], reason.as_deref(), persistent, self.locked.get()),
                 );
             }
         }
@@ -492,7 +524,7 @@ impl Service {
                 fresh
                     .iter()
                     .filter_map(|id| tasks.get(id))
-                    .map(|task| crate::markdown::display_plain(&task.title)),
+                    .map(|task| crate::markdown::display_plain(task.public_title())),
             );
             self.speech.start();
         }
@@ -500,7 +532,10 @@ impl Service {
         if grouped {
             if !fresh.is_empty() || self.summary.get() != Some(rows.len()) {
                 let list: Vec<&crate::model::Task> = rows.iter().map(|id| &tasks[id]).collect();
-                notify::send(&self.app, &notify::summary(&list, persistent));
+                notify::send(
+                    &self.app,
+                    &notify::summary(&list, persistent, self.locked.get()),
+                );
             }
             self.summary.set(Some(rows.len()));
         } else if self.summary.take().is_some() || self.first_show.get() {

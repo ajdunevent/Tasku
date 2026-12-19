@@ -4,7 +4,7 @@ use std::rc::{Rc, Weak};
 use adw::prelude::*;
 use chrono::{Local, Utc};
 use gettextrs::gettext;
-use gtk::gio;
+use gtk::{gio, glib};
 
 use tasku::dates;
 use tasku::model::{Alarm, AlarmKind, Priority, RepeatFrom, Task, When};
@@ -34,6 +34,8 @@ pub struct TaskPage {
     list_ids: RefCell<Vec<i64>>,
     list_looks: Rc<RefCell<Vec<(String, String)>>>,
     tags_row: adw::ActionRow,
+    discreet_row: adw::ActionRow,
+    lock_screen: Cell<bool>,
     reminders_group: adw::PreferencesGroup,
     reminder_rows: RefCell<Vec<adw::ActionRow>>,
     notes_view: gtk::TextView,
@@ -78,6 +80,7 @@ impl TaskPage {
             ("repeat", object(&builder, "repeat_row")),
             ("list", object(&builder, "list_row")),
             ("tags", object(&builder, "tags_row")),
+            ("discreet", object(&builder, "discreet_row")),
             ("reminders", object(&builder, "reminders_group")),
             ("location", location_row.clone().upcast()),
             ("notes", object(&builder, "notes_group")),
@@ -116,6 +119,8 @@ impl TaskPage {
             list_ids: RefCell::default(),
             list_looks: Rc::default(),
             tags_row: object(&builder, "tags_row"),
+            discreet_row: object(&builder, "discreet_row"),
+            lock_screen: Cell::new(false),
             reminders_group: object(&builder, "reminders_group"),
             reminder_rows: RefCell::default(),
             notes_view: object(&builder, "notes_view"),
@@ -345,6 +350,29 @@ impl TaskPage {
 
         {
             let weak = Rc::downgrade(self);
+            let lock_weak = weak.clone();
+            glib::spawn_future_local(async move {
+                let available = tasku::lockscreen::available().await;
+                if let Some(this) = lock_weak.upgrade() {
+                    this.lock_screen.set(available);
+                    this.show_discreet_title();
+                }
+            });
+            let discreet_weak = weak.clone();
+            self.discreet_row.connect_activated(move |row| {
+                let Some(this) = discreet_weak.upgrade() else {
+                    return;
+                };
+                let current = this.task.borrow().discreet_title.clone();
+                let weak = Rc::downgrade(&this);
+                let hint = this.discreet_hint();
+                dialogs::edit_discreet_title(row, &current, &hint, move |title| {
+                    let Some(this) = weak.upgrade() else { return };
+                    this.task.borrow_mut().discreet_title = title;
+                    this.show_discreet_title();
+                    this.save();
+                });
+            });
             self.tags_row.connect_activated(move |row| {
                 let Some(this) = weak.upgrade() else { return };
                 let Some(window) = this.window() else { return };
@@ -681,6 +709,7 @@ impl TaskPage {
         self.extras.load();
 
         self.task.replace(task);
+        self.show_discreet_title();
         self.alarms.replace(alarms);
         self.tags.replace(tags);
         self.loading.set(false);
@@ -729,6 +758,23 @@ impl TaskPage {
     fn multiline_title(&self) -> bool {
         self.window()
             .is_some_and(|window| window.settings.boolean("multiline-title"))
+    }
+
+    fn discreet_hint(&self) -> String {
+        if self.lock_screen.get() {
+            gettext("Used on lockscreen and when read aloud")
+        } else {
+            gettext("Used when read aloud")
+        }
+    }
+
+    fn show_discreet_title(&self) {
+        let title = self.task.borrow().discreet_title.trim().to_owned();
+        self.discreet_row.set_subtitle(&if title.is_empty() {
+            self.discreet_hint()
+        } else {
+            glib::markup_escape_text(&title).to_string()
+        });
     }
 
     pub fn save(&self) {

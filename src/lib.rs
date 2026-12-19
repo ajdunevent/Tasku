@@ -12,6 +12,7 @@ pub mod geocode;
 pub mod goa;
 pub mod ical;
 pub mod location;
+pub mod lockscreen;
 pub mod markdown;
 pub mod model;
 pub mod notify;

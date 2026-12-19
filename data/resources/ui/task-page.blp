@@ -170,6 +170,21 @@ Adw.NavigationPage page {
                 icon-name: "go-next-symbolic";
               }
             }
+
+            Adw.ActionRow discreet_row {
+              title: _("Discreet Title");
+              activatable: true;
+
+              [prefix]
+              Image {
+                icon-name: "view-conceal-symbolic";
+              }
+
+              [suffix]
+              Image {
+                icon-name: "go-next-symbolic";
+              }
+            }
           }
 
           Adw.PreferencesGroup reminders_group {

@@ -900,6 +900,38 @@ pub(crate) fn color_choices(color: &str) -> (adw::WrapBox, Rc<RefCell<String>>) 
     (colors, choice)
 }
 
+pub fn edit_discreet_title(
+    parent: &impl IsA<gtk::Widget>,
+    title: &str,
+    hint: &str,
+    done: impl Fn(String) + 'static,
+) {
+    let dialog = adw::AlertDialog::builder()
+        .heading(gettext("Discreet Title"))
+        .body(hint)
+        .build();
+    dialog.add_response("cancel", &gettext("_Cancel"));
+    dialog.add_response("save", &gettext("_Save"));
+    dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("save"));
+    dialog.set_close_response("cancel");
+    let entry = gtk::Entry::builder()
+        .text(title)
+        .activates_default(true)
+        .build();
+    dialog.set_extra_child(Some(&entry));
+    dialog.connect_response(Some("save"), move |_, _| {
+        done(
+            entry
+                .text()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+    });
+    dialog.present(Some(parent));
+}
+
 pub fn confirm(
     parent: &impl IsA<gtk::Widget>,
     heading: &str,

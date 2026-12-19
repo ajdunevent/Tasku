@@ -61,6 +61,8 @@ pub struct Task {
     pub list_id: i64,
     pub parent_id: Option<i64>,
     pub title: String,
+    /// Said aloud and shown on the lock screen in place of the title.
+    pub discreet_title: String,
     pub notes: String,
     pub priority: Priority,
     pub due: Option<When>,
@@ -79,6 +81,15 @@ pub struct Task {
 }
 
 impl Task {
+    /// The title to use where others may see or hear it.
+    pub fn public_title(&self) -> &str {
+        if self.discreet_title.trim().is_empty() {
+            &self.title
+        } else {
+            &self.discreet_title
+        }
+    }
+
     pub fn new(list_id: i64, title: &str) -> Self {
         let now = Utc::now().with_nanosecond(0).unwrap_or_default();
         Self {
@@ -87,6 +98,7 @@ impl Task {
             list_id,
             parent_id: None,
             title: title.to_owned(),
+            discreet_title: String::new(),
             notes: String::new(),
             priority: Priority::default(),
             due: None,
