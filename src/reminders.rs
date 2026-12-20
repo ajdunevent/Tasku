@@ -1,5 +1,3 @@
-//! Ported from the Android app's `AlarmCalculator` and `AlarmService`.
-
 use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, Local, NaiveTime, Timelike, Utc};

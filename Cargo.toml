@@ -1,11 +1,11 @@
 [package]
 name = "tasku"
-version = "0.1.4"
+version = "0.1.5"
 authors = ["AJ <aj@dunevent.net>"]
 edition = "2024"
 rust-version = "1.89"
-license = "GPL-3.0-only"
-description = "Mobile-first tasks app for Linux, ported from Tasks.org for Android"
+license = "GPL-3.0-or-later"
+description = "Mobile-first tasks app for Linux, inspired by Tasks.org for Android"
 publish = false
 
 [lib]

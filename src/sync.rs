@@ -1,5 +1,4 @@
-//! Two-way CalDAV sync for one account, modelled on the Android app's
-//! `CaldavSynchronizer`. Runs in `tasku-sync`, never in the service.
+//! Runs in `tasku-sync`, never in the service.
 
 use std::collections::{HashMap, HashSet};
 

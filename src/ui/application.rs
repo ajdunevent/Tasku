@@ -250,14 +250,14 @@ fn show_about() {
         .version(VERSION)
         .website("https://dev.dunevent.net/aj/Tasku")
         .issue_url("https://dev.dunevent.net/aj/Tasku/issues")
-        .license_type(gtk::License::Gpl30Only)
+        .license_type(gtk::License::Gpl30)
         .comments(gettext(
-            "A task manager for Linux phones, modelled on Tasks.org for Android",
+            "A task manager for Linux phones, inspired by Tasks.org for Android",
         ))
         .build();
     about.add_link(&gettext("Donate"), "https://dunevent.net/donate");
     about.add_credit_section(
-        Some(&gettext("Based on")),
+        Some(&gettext("Inspired by")),
         &["Tasks.org by Alex Baker https://tasks.org"],
     );
     let parent = current_window().map(|window| window.window.clone());

@@ -2,12 +2,12 @@
 <component type="desktop-application">
   <id>@app_id@</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>GPL-3.0-only AND Apache-2.0</project_license>
+  <project_license>GPL-3.0-or-later AND Apache-2.0</project_license>
   <name>Tasku</name>
   <summary>Keep track of your tasks and reminders</summary>
   <description>
     <p>
-      Tasku is a task manager built for Linux phones, modelled on Tasks.org for Android.
+      Tasku is a task manager built for Linux phones, inspired by Tasks.org for Android.
     </p>
     <ul>
       <li>Lists, tags and subtasks</li>
@@ -41,6 +41,11 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.1.5" date="2026-12-19">
+      <description>
+        <p>Tasku has a new icon. It is now licensed under the GPL version 3 or later.</p>
+      </description>
+    </release>
     <release version="0.1.4" date="2026-12-18">
       <description>
         <p>Tasks can have a discreet title, which is read aloud by voice alerts and shown in notifications while the screen is locked. It syncs with CalDAV servers and is kept by the Tasks.org Android app.</p>
