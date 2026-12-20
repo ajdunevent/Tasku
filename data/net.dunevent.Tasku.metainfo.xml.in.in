@@ -41,6 +41,11 @@
     <control>touch</control>
   </supports>
   <releases>
+    <release version="0.1.6" date="2026-12-19">
+      <description>
+        <p>After an update, the reminder service restarts as the new version instead of running the old one until the next reboot.</p>
+      </description>
+    </release>
     <release version="0.1.5" date="2026-12-19">
       <description>
         <p>Tasku has a new icon. It is now licensed under the GPL version 3 or later.</p>

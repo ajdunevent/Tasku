@@ -41,6 +41,100 @@ fn activate_with(action: &'static str, parameter: Option<glib::Variant>) {
     });
 }
 
+/// Replaces a service left running from another version, then has the
+/// current one read the database and sync.
+pub fn connect() {
+    let guard = gio::Application::default().map(|app| app.hold());
+    glib::spawn_future_local(async move {
+        let _guard = guard;
+        if let Ok(connection) = gio::bus_get_future(gio::BusType::Session).await {
+            replace_outdated(&connection).await;
+        }
+        reload();
+        sync();
+    });
+}
+
+async fn replace_outdated(connection: &gio::DBusConnection) {
+    let id = service::id();
+    let path = service::object_path(&id);
+    let call = |interface: &'static str, method: &'static str, parameters: glib::Variant| {
+        connection.call_future(
+            Some(&id),
+            &path,
+            interface,
+            method,
+            Some(&parameters),
+            None,
+            gio::DBusCallFlags::NO_AUTO_START,
+            5_000,
+        )
+    };
+    let running = match call(
+        "org.gtk.Actions",
+        "Describe",
+        (service::action::VERSION,).to_variant(),
+    )
+    .await
+    {
+        Ok(reply) => reply
+            .child_value(0)
+            .child_value(2)
+            .iter()
+            .next()
+            .and_then(|state| state.as_variant().unwrap_or(state).get::<String>()),
+        Err(err) => {
+            let remote = gio::DBusError::remote_error(&err);
+            if matches!(
+                remote.as_deref(),
+                Some("org.freedesktop.DBus.Error.ServiceUnknown")
+                    | Some("org.freedesktop.DBus.Error.NameHasNoOwner")
+            ) {
+                return;
+            }
+            None
+        }
+    };
+    if running.as_deref() == Some(tasku::config::VERSION) {
+        return;
+    }
+    log::info!(
+        "Replacing the reminder service from version {}",
+        running.as_deref().unwrap_or("0.1.5 or older")
+    );
+    let quit = glib::Variant::tuple_from_iter([
+        service::action::QUIT.to_variant(),
+        Vec::<glib::Variant>::new().to_variant(),
+        glib::VariantDict::new(None).end(),
+    ]);
+    if call("org.freedesktop.Application", "ActivateAction", quit)
+        .await
+        .is_err()
+    {
+        return;
+    }
+    for _ in 0..50 {
+        let owned = connection
+            .call_future(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "NameHasOwner",
+                Some(&(id.as_str(),).to_variant()),
+                Some(glib::VariantTy::new("(b)").expect("type")),
+                gio::DBusCallFlags::NONE,
+                1_000,
+            )
+            .await
+            .ok()
+            .and_then(|reply| reply.child_value(0).get::<bool>());
+        if owned != Some(true) {
+            return;
+        }
+        glib::timeout_future(std::time::Duration::from_millis(100)).await;
+    }
+}
+
 /// Asks the service to read the database again.
 pub fn reload() {
     activate(service::action::RELOAD);

@@ -25,6 +25,8 @@ pub mod action {
     /// Takes a task ID.
     pub const RELEASE: &str = "release";
     pub const RENOTIFY: &str = "renotify";
+    /// Stateful, holding the running version. Missing before 0.1.6.
+    pub const VERSION: &str = "version";
 }
 
 const SYNC_DELAY_SECONDS: u32 = 10;
@@ -55,7 +57,7 @@ pub fn object_path(id: &str) -> String {
 }
 
 pub fn run() -> glib::ExitCode {
-    let app = gio::Application::new(Some(&id()), gio::ApplicationFlags::empty());
+    let app = gio::Application::new(Some(&id()), gio::ApplicationFlags::ALLOW_REPLACEMENT);
     let service: Rc<RefCell<Option<Rc<Service>>>> = Rc::default();
     app.connect_startup(move |app| match Service::new(app) {
         Ok(created) => {
@@ -88,6 +90,8 @@ pub struct Service {
     /// Whether the screen is locked, so reminders use discreet titles.
     locked: Cell<bool>,
     lock_watch: RefCell<Option<gio::SignalSubscription>>,
+    update_watch: RefCell<Option<gio::SignalSubscription>>,
+    replacing: Cell<bool>,
     first_show: Cell<bool>,
     tracker: RefCell<Option<Rc<Tracker>>>,
     tracked: RefCell<Vec<Place>>,
@@ -118,6 +122,8 @@ impl Service {
             summary: Cell::new(None),
             locked: Cell::new(false),
             lock_watch: RefCell::new(None),
+            update_watch: RefCell::new(None),
+            replacing: Cell::new(false),
             first_show: Cell::new(true),
             tracker: RefCell::default(),
             tracked: RefCell::default(),
@@ -138,6 +144,7 @@ impl Service {
         self.setup_actions();
         quit_old_service();
         self.watch_lock();
+        self.watch_updates();
         let weak = Rc::downgrade(self);
         self.tracker.replace(Some(Tracker::new(move |fix| {
             if let Some(this) = weak.upgrade() {
@@ -215,6 +222,106 @@ impl Service {
         });
     }
 
+    /// Restarts as the newer version once one is installed, since an update
+    /// leaves this process running.
+    fn watch_updates(self: &Rc<Self>) {
+        if !background::is_flatpak() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await else {
+                return;
+            };
+            let monitor = match bus
+                .call_future(
+                    Some(FLATPAK_PORTAL),
+                    FLATPAK_PATH,
+                    FLATPAK_PORTAL,
+                    "CreateUpdateMonitor",
+                    Some(&glib::Variant::tuple_from_iter([glib::VariantDict::new(None).end()])),
+                    Some(glib::VariantTy::new("(o)").expect("type")),
+                    gio::DBusCallFlags::NONE,
+                    10_000,
+                )
+                .await
+            {
+                Ok(reply) => reply.child_value(0).str().unwrap_or_default().to_owned(),
+                Err(err) => {
+                    log::debug!("No update monitor: {err}");
+                    return;
+                }
+            };
+            let Some(this) = weak.upgrade() else { return };
+            let weak = Rc::downgrade(&this);
+            let subscription = bus.subscribe_to_signal(
+                Some(FLATPAK_PORTAL),
+                Some("org.freedesktop.portal.Flatpak.UpdateMonitor"),
+                Some("UpdateAvailable"),
+                Some(&monitor),
+                None,
+                gio::DBusSignalFlags::NONE,
+                move |signal| {
+                    let info = glib::VariantDict::new(Some(&signal.parameters.child_value(0)));
+                    let commit = |key: &str| info.lookup::<String>(key).ok().flatten();
+                    let (Some(running), Some(local)) =
+                        (commit("running-commit"), commit("local-commit"))
+                    else {
+                        return;
+                    };
+                    if running != local
+                        && let Some(this) = weak.upgrade()
+                    {
+                        this.replace_with_installed(signal.connection);
+                    }
+                },
+            );
+            this.update_watch.replace(Some(subscription));
+        });
+    }
+
+    fn replace_with_installed(&self, bus: &gio::DBusConnection) {
+        if self.replacing.replace(true) {
+            return;
+        }
+        log::info!("A newer version is installed; restarting as it");
+        let bytes = |s: &str| {
+            let mut v = s.as_bytes().to_vec();
+            v.push(0);
+            v
+        };
+        let empty = |ty: &str| {
+            glib::Variant::parse(Some(glib::VariantTy::new(ty).expect("type")), "{}")
+                .expect("empty dict")
+        };
+        let parameters = glib::Variant::tuple_from_iter([
+            bytes("/").to_variant(),
+            vec![bytes("tasku-service"), bytes("--gapplication-replace")].to_variant(),
+            empty("a{uh}"),
+            empty("a{ss}"),
+            SPAWN_LATEST_VERSION.to_variant(),
+            glib::VariantDict::new(None).end(),
+        ]);
+        let bus = bus.clone();
+        glib::spawn_future_local(async move {
+            if let Err(err) = bus
+                .call_future(
+                    Some(FLATPAK_PORTAL),
+                    FLATPAK_PATH,
+                    FLATPAK_PORTAL,
+                    "Spawn",
+                    Some(&parameters),
+                    Some(glib::VariantTy::new("(u)").expect("type")),
+                    gio::DBusCallFlags::NONE,
+                    10_000,
+                )
+                .await
+            {
+                log::warn!("Could not start the newer version: {err}");
+            }
+        });
+    }
+
     fn set_locked(&self, locked: bool) {
         if self.locked.replace(locked) != locked {
             self.renotify();
@@ -263,6 +370,11 @@ impl Service {
             self.app.add_action(&action);
         };
         add(action::RELOAD, None, Box::new(|this, _| this.check()));
+        self.app.add_action(&gio::SimpleAction::new_stateful(
+            action::VERSION,
+            None,
+            &crate::config::VERSION.to_variant(),
+        ));
         add(action::RENOTIFY, None, Box::new(|this, _| this.renotify()));
         add(action::SYNC, None, Box::new(|this, _| this.sync()));
         add(
@@ -836,6 +948,10 @@ impl Speech {
         });
     }
 }
+
+const FLATPAK_PORTAL: &str = "org.freedesktop.portal.Flatpak";
+const FLATPAK_PATH: &str = "/org/freedesktop/portal/Flatpak";
+const SPAWN_LATEST_VERSION: u32 = 2;
 
 /// Before 0.1.2 the service ran as `<app ID>.Service`; one left running from
 /// an update would keep sending its own reminders.

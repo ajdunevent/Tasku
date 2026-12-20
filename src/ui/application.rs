@@ -82,8 +82,7 @@ fn present(app: &adw::Application) -> Option<Rc<Window>> {
     });
     WINDOW.with(|cell| cell.replace(Some(window.clone())));
     window.present();
-    service_link::reload();
-    service_link::sync();
+    service_link::connect();
     if window.settings.boolean("run-in-background") {
         service_link::request_background(true);
     }
