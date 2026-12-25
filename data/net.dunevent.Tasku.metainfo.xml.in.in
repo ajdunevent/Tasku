@@ -40,7 +40,26 @@
     <control>keyboard</control>
     <control>touch</control>
   </supports>
+  <screenshots>
+    <screenshot type="default">
+      <caption>My Tasks, grouped by due date</caption>
+      <image>https://dev.dunevent.net/aj/Tasku/raw/branch/main/data/screenshots/tasks.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Editing a task with a discreet title</caption>
+      <image>https://dev.dunevent.net/aj/Tasku/raw/branch/main/data/screenshots/editor.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A reminder on Phosh, with its snooze choices open</caption>
+      <image>https://dev.dunevent.net/aj/Tasku/raw/branch/main/data/screenshots/reminder.png</image>
+    </screenshot>
+  </screenshots>
   <releases>
+    <release version="0.1.7" date="2026-12-25">
+      <description>
+        <p>Software centers now show screenshots of Tasku.</p>
+      </description>
+    </release>
     <release version="0.1.6" date="2026-12-19">
       <description>
         <p>After an update, the reminder service restarts as the new version instead of running the old one until the next reboot.</p>
