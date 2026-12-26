@@ -134,7 +134,6 @@ pub fn plan(
             next: Some(adjust_for_quiet_hours(now, settings)),
         };
     }
-    let cutoff = now.with_second(0).unwrap_or(now) + Duration::minutes(1);
     let mut plan = Plan::default();
     let mut consider = |time: DateTime<Utc>| {
         let time = adjust_for_quiet_hours(time, settings);
@@ -155,19 +154,19 @@ pub fn plan(
             .collect();
         let snooze = triggers
             .iter()
-            .filter(|(time, alarm)| matches!(alarm.kind, AlarmKind::Snooze(_)) && *time >= cutoff)
+            .filter(|(time, alarm)| matches!(alarm.kind, AlarmKind::Snooze(_)) && *time > now)
             .map(|(time, _)| *time)
             .max();
         if let Some(snooze) = snooze {
             consider(snooze);
             continue;
         }
-        if triggers.iter().any(|(time, _)| *time < cutoff) {
+        if triggers.iter().any(|(time, _)| *time <= now) {
             plan.fire.push(task.id);
         }
         if let Some(later) = triggers
             .iter()
-            .filter(|(time, _)| *time >= cutoff)
+            .filter(|(time, _)| *time > now)
             .map(|(time, _)| *time)
             .min()
         {
@@ -307,6 +306,28 @@ mod tests {
         );
         assert_eq!(plan.fire, vec![1]);
         assert_eq!(plan.next, Some(local(2026, 12, 20, 12, 30)));
+    }
+
+    #[test]
+    fn a_time_within_a_minute_fires_once() {
+        let settings = ReminderSettings::default();
+        let due = local(2026, 12, 20, 10, 0) + Duration::seconds(32);
+        let mut task = task_due(When::Time(due));
+        let alarms = HashMap::from([(7, vec![Alarm::when_due()])]);
+        let early = plan(
+            &[task.clone()],
+            &alarms,
+            &settings,
+            due - Duration::seconds(2),
+        );
+        assert!(early.fire.is_empty());
+        assert_eq!(early.next, Some(due));
+        assert_eq!(plan(&[task.clone()], &alarms, &settings, due).fire, vec![7]);
+        task.reminder_last = Some(due);
+        assert_eq!(
+            plan(&[task], &alarms, &settings, due + Duration::seconds(1)),
+            Plan::default()
+        );
     }
 
     #[test]

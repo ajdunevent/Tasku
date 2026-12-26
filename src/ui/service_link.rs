@@ -1,8 +1,13 @@
+use std::time::{Duration, Instant};
+
 use gettextrs::gettext;
 use gtk::gio;
 use gtk::prelude::*;
 
-use tasku::{background, service};
+use tasku::{background, service, version};
+
+/// An older service finishes a sync before it quits.
+const REPLACE_TIMEOUT: Duration = Duration::from_secs(300);
 
 fn activate(action: &'static str) {
     activate_with(action, None);
@@ -41,7 +46,7 @@ fn activate_with(action: &'static str, parameter: Option<glib::Variant>) {
     });
 }
 
-/// Replaces a service left running from another version, then has the
+/// Replaces a service left running from an older version, then has the
 /// current one read the database and sync.
 pub fn connect() {
     let guard = gio::Application::default().map(|app| app.hold());
@@ -85,19 +90,19 @@ async fn replace_outdated(connection: &gio::DBusConnection) {
             .and_then(|state| state.as_variant().unwrap_or(state).get::<String>()),
         Err(err) => {
             let remote = gio::DBusError::remote_error(&err);
-            if matches!(
-                remote.as_deref(),
-                Some("org.freedesktop.DBus.Error.ServiceUnknown")
-                    | Some("org.freedesktop.DBus.Error.NameHasNoOwner")
-            ) {
+            if remote.as_deref() != Some("org.freedesktop.DBus.Error.InvalidArgs") {
+                log::debug!("The reminder service gave no version: {err}");
                 return;
             }
             None
         }
     };
-    if running.as_deref() == Some(tasku::config::VERSION) {
+    if !version::is_older(running.as_deref(), tasku::config::VERSION) {
         return;
     }
+    let Some(old) = owner(connection, &id).await else {
+        return;
+    };
     log::info!(
         "Replacing the reminder service from version {}",
         running.as_deref().unwrap_or("0.1.5 or older")
@@ -113,26 +118,30 @@ async fn replace_outdated(connection: &gio::DBusConnection) {
     {
         return;
     }
-    for _ in 0..50 {
-        let owned = connection
-            .call_future(
-                Some("org.freedesktop.DBus"),
-                "/org/freedesktop/DBus",
-                "org.freedesktop.DBus",
-                "NameHasOwner",
-                Some(&(id.as_str(),).to_variant()),
-                Some(glib::VariantTy::new("(b)").expect("type")),
-                gio::DBusCallFlags::NONE,
-                1_000,
-            )
-            .await
-            .ok()
-            .and_then(|reply| reply.child_value(0).get::<bool>());
-        if owned != Some(true) {
-            return;
-        }
-        glib::timeout_future(std::time::Duration::from_millis(100)).await;
+    let started = Instant::now();
+    while started.elapsed() < REPLACE_TIMEOUT
+        && owner(connection, &id).await.as_deref() == Some(old.as_str())
+    {
+        glib::timeout_future(Duration::from_millis(100)).await;
     }
+}
+
+async fn owner(connection: &gio::DBusConnection, name: &str) -> Option<String> {
+    connection
+        .call_future(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "GetNameOwner",
+            Some(&(name,).to_variant()),
+            Some(glib::VariantTy::new("(s)").expect("type")),
+            gio::DBusCallFlags::NONE,
+            1_000,
+        )
+        .await
+        .ok()?
+        .child_value(0)
+        .get()
 }
 
 /// Asks the service to read the database again.

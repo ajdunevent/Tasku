@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
-use std::rc::Rc;
+use std::path::Path;
+use std::rc::{Rc, Weak};
 
 use chrono::{DateTime, Duration, Utc};
 use gettextrs::gettext;
@@ -17,6 +18,7 @@ use crate::{actions, background, dates, settings, waked};
 
 pub mod action {
     pub const RELOAD: &str = "reload";
+    /// Takes effect once the service has finished its work.
     pub const QUIT: &str = "quit";
     pub const SYNC: &str = "sync";
     pub const SYNC_SOON: &str = "sync-soon";
@@ -34,6 +36,14 @@ const SYNC_DELAY_SECONDS: u32 = 10;
 /// A task being edited gets no reminders until this long after the last touch,
 /// or until its editor closes.
 const HOLD_SECONDS: i64 = 60;
+
+/// Flatpak creates this in a running app's files once another version has
+/// replaced it.
+const UPDATED_MARKER: &str = "/app/.updated";
+/// Flatpak is still finishing the update when the marker appears.
+const UPDATE_SETTLE_SECONDS: u32 = 5;
+const RESTART_RETRY_SECONDS: u32 = 60;
+const RESTART_RETRIES: u32 = 3;
 
 const LOCATION_SECONDS: u32 = 60;
 const LOCATION_METERS: u32 = 25;
@@ -59,17 +69,53 @@ pub fn object_path(id: &str) -> String {
 pub fn run() -> glib::ExitCode {
     let app = gio::Application::new(Some(&id()), gio::ApplicationFlags::ALLOW_REPLACEMENT);
     let service: Rc<RefCell<Option<Rc<Service>>>> = Rc::default();
+    let started = service.clone();
     app.connect_startup(move |app| match Service::new(app) {
         Ok(created) => {
             created.start();
-            service.replace(Some(created));
+            started.replace(Some(created));
         }
         Err(err) => log::error!("Could not open the task database: {err}"),
+    });
+    app.connect_name_lost(move |_| {
+        service
+            .borrow()
+            .as_ref()
+            .is_some_and(|service| service.finish_after_replacement())
     });
     // Phosh activates a notification's app on every tap, so this is
     // ignored. GLib warns when `activate` has no handler.
     app.connect_activate(|_| {});
     app.run()
+}
+
+/// Child processes die with the service's sandbox, so exiting waits for them.
+#[derive(Debug, Clone, Copy, Default)]
+struct Work {
+    syncing: bool,
+    sync_waiting: bool,
+    speaking: bool,
+    editing: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Exit {
+    Quit,
+    Restart,
+}
+
+impl Work {
+    fn is_done(self) -> bool {
+        !(self.syncing || self.sync_waiting || self.speaking || self.editing)
+    }
+
+    fn exit(self, quit: bool, updated: bool) -> Option<Exit> {
+        match (self.is_done(), quit, updated) {
+            (true, true, _) => Some(Exit::Quit),
+            (true, false, true) => Some(Exit::Restart),
+            _ => None,
+        }
+    }
 }
 
 type Handler = Box<dyn Fn(&Rc<Service>, Option<&glib::Variant>)>;
@@ -90,8 +136,14 @@ pub struct Service {
     /// Whether the screen is locked, so reminders use discreet titles.
     locked: Cell<bool>,
     lock_watch: RefCell<Option<gio::SignalSubscription>>,
-    update_watch: RefCell<Option<gio::SignalSubscription>>,
+    update_watch: RefCell<Option<gio::FileMonitor>>,
+    update_seen: Cell<bool>,
+    restart: Cell<bool>,
+    restarts_failed: Cell<u32>,
     replacing: Cell<bool>,
+    quit: Cell<bool>,
+    /// Whether another copy has taken the name and handles reminders now.
+    replaced: Cell<bool>,
     first_show: Cell<bool>,
     tracker: RefCell<Option<Rc<Tracker>>>,
     tracked: RefCell<Vec<Place>>,
@@ -107,7 +159,7 @@ impl Service {
     fn new(app: &gio::Application) -> Result<Rc<Self>, rusqlite::Error> {
         let store = Store::open_default()?;
         store.use_small_cache()?;
-        Ok(Rc::new(Self {
+        Ok(Rc::new_cyclic(|service| Self {
             app: app.clone(),
             settings: settings::new(),
             store: RefCell::new(store),
@@ -123,7 +175,12 @@ impl Service {
             locked: Cell::new(false),
             lock_watch: RefCell::new(None),
             update_watch: RefCell::new(None),
+            update_seen: Cell::new(false),
+            restart: Cell::new(false),
+            restarts_failed: Cell::new(0),
             replacing: Cell::new(false),
+            quit: Cell::new(false),
+            replaced: Cell::new(false),
             first_show: Cell::new(true),
             tracker: RefCell::default(),
             tracked: RefCell::default(),
@@ -135,6 +192,7 @@ impl Service {
                 app: app.clone(),
                 speaking: RefCell::default(),
                 queue: RefCell::default(),
+                service: service.clone(),
             }),
         }))
     }
@@ -196,7 +254,7 @@ impl Service {
 
     /// Posts every waiting reminder's notification again, replacing those
     /// still showing.
-    fn renotify(&self) {
+    fn renotify(self: &Rc<Self>) {
         self.shown.borrow_mut().clear();
         self.summary.set(None);
         self.check();
@@ -228,59 +286,93 @@ impl Service {
         if !background::is_flatpak() {
             return;
         }
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await else {
-                return;
-            };
-            let monitor = match bus
-                .call_future(
-                    Some(FLATPAK_PORTAL),
-                    FLATPAK_PATH,
-                    FLATPAK_PORTAL,
-                    "CreateUpdateMonitor",
-                    Some(&glib::Variant::tuple_from_iter([glib::VariantDict::new(None).end()])),
-                    Some(glib::VariantTy::new("(o)").expect("type")),
-                    gio::DBusCallFlags::NONE,
-                    10_000,
-                )
-                .await
-            {
-                Ok(reply) => reply.child_value(0).str().unwrap_or_default().to_owned(),
-                Err(err) => {
-                    log::debug!("No update monitor: {err}");
-                    return;
-                }
-            };
-            let Some(this) = weak.upgrade() else { return };
-            let weak = Rc::downgrade(&this);
-            let subscription = bus.subscribe_to_signal(
-                Some(FLATPAK_PORTAL),
-                Some("org.freedesktop.portal.Flatpak.UpdateMonitor"),
-                Some("UpdateAvailable"),
-                Some(&monitor),
-                None,
-                gio::DBusSignalFlags::NONE,
-                move |signal| {
-                    let info = glib::VariantDict::new(Some(&signal.parameters.child_value(0)));
-                    let commit = |key: &str| info.lookup::<String>(key).ok().flatten();
-                    let (Some(running), Some(local)) =
-                        (commit("running-commit"), commit("local-commit"))
-                    else {
-                        return;
-                    };
-                    if running != local
-                        && let Some(this) = weak.upgrade()
-                    {
-                        this.replace_with_installed(signal.connection);
+        let marker = gio::File::for_path(UPDATED_MARKER);
+        match marker.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+            Ok(monitor) => {
+                let weak = Rc::downgrade(self);
+                monitor.connect_changed(move |_, _, _, _| {
+                    if let Some(this) = weak.upgrade() {
+                        this.check_updated();
                     }
-                },
-            );
-            this.update_watch.replace(Some(subscription));
+                });
+                self.update_watch.replace(Some(monitor));
+            }
+            Err(err) => log::warn!("Could not watch for updates: {err}"),
+        }
+        self.check_updated();
+    }
+
+    fn check_updated(self: &Rc<Self>) {
+        if self.update_seen.get() || !Path::new(UPDATED_MARKER).exists() {
+            return;
+        }
+        self.update_seen.set(true);
+        self.restart_in(UPDATE_SETTLE_SECONDS);
+    }
+
+    fn restart_in(self: &Rc<Self>, seconds: u32) {
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_seconds_local_once(seconds, move || {
+            if let Some(this) = weak.upgrade() {
+                this.restart.set(true);
+                this.exit_when_done();
+            }
         });
     }
 
-    fn replace_with_installed(&self, bus: &gio::DBusConnection) {
+    fn work(&self) -> Work {
+        Work {
+            syncing: self.syncing.get(),
+            sync_waiting: self.sync_again.get() || self.sync_soon.borrow().is_some(),
+            speaking: self.speech.speaking.borrow().is_some(),
+            editing: !self.holds.borrow().is_empty(),
+        }
+    }
+
+    /// Decided when idle, since callers may start more work after this.
+    fn exit_when_done(self: &Rc<Self>) {
+        if !self.quit.get() && !self.restart.get() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            let Some(this) = weak.upgrade() else { return };
+            match this.work().exit(this.quit.get(), this.restart.get()) {
+                Some(Exit::Quit) => this.app.quit(),
+                Some(Exit::Restart) => {
+                    if let Some(bus) = this.app.dbus_connection() {
+                        this.replace_with_installed(&bus);
+                    }
+                }
+                None => log::debug!("Waiting to exit: {:?}", this.work()),
+            }
+        });
+    }
+
+    /// Work can begin between asking for the newer copy and losing the name to
+    /// it. Returns whether any is left to finish.
+    fn finish_after_replacement(self: &Rc<Self>) -> bool {
+        self.replaced.set(true);
+        self.holds.borrow_mut().clear();
+        if self.work().is_done() {
+            return false;
+        }
+        log::info!("Replaced; finishing up first");
+        if let Some(timer) = self.timer.take() {
+            let _ = timer.disarm();
+        }
+        if let Some(source) = self.sync_timer.take() {
+            source.remove();
+        }
+        if let Some(tracker) = self.tracker.take() {
+            tracker.stop();
+        }
+        self.hold.replace(Some(self.app.hold()));
+        self.quit.set(true);
+        true
+    }
+
+    fn replace_with_installed(self: &Rc<Self>, bus: &gio::DBusConnection) {
         if self.replacing.replace(true) {
             return;
         }
@@ -303,6 +395,7 @@ impl Service {
             glib::VariantDict::new(None).end(),
         ]);
         let bus = bus.clone();
+        let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             if let Err(err) = bus
                 .call_future(
@@ -318,11 +411,19 @@ impl Service {
                 .await
             {
                 log::warn!("Could not start the newer version: {err}");
+                let Some(this) = weak.upgrade() else { return };
+                this.restart.set(false);
+                this.replacing.set(false);
+                let failed = this.restarts_failed.get() + 1;
+                this.restarts_failed.set(failed);
+                if failed <= RESTART_RETRIES {
+                    this.restart_in(RESTART_RETRY_SECONDS);
+                }
             }
         });
     }
 
-    fn set_locked(&self, locked: bool) {
+    fn set_locked(self: &Rc<Self>, locked: bool) {
         if self.locked.replace(locked) != locked {
             self.renotify();
         }
@@ -382,7 +483,14 @@ impl Service {
             None,
             Box::new(|this, _| this.sync_soon()),
         );
-        add(action::QUIT, None, Box::new(|this, _| this.app.quit()));
+        add(
+            action::QUIT,
+            None,
+            Box::new(|this, _| {
+                this.quit.set(true);
+                this.exit_when_done();
+            }),
+        );
         let id = glib::VariantTy::INT64;
         add(
             notify_action::COMPLETE,
@@ -511,6 +619,7 @@ impl Service {
             if let Some(this) = weak.upgrade() {
                 this.sync_soon.replace(None);
                 this.sync();
+                this.exit_when_done();
             }
         });
         self.sync_soon.replace(Some(source));
@@ -549,6 +658,7 @@ impl Service {
             if this.sync_again.replace(false) {
                 this.sync();
             }
+            this.exit_when_done();
         });
     }
 
@@ -569,7 +679,7 @@ impl Service {
         settings::reminder_settings(&self.settings)
     }
 
-    fn complete(&self, task: i64) {
+    fn complete(self: &Rc<Self>, task: i64) {
         match actions::set_completed(&mut self.store.borrow_mut(), task, true, Utc::now()) {
             Ok(_) => crate::feedback::task_completed(&self.settings),
             Err(err) => log::warn!("Could not complete task {task}: {err}"),
@@ -783,7 +893,10 @@ impl Service {
     }
 
     /// Fires what is due and sets the timer for the next reminder.
-    fn check(&self) {
+    fn check(self: &Rc<Self>) {
+        if self.replaced.get() {
+            return;
+        }
         let now = Utc::now();
         let settings = self.reminder_settings();
         let (tasks, alarms) = {
@@ -845,6 +958,7 @@ impl Service {
             (next, end) => next.or(end),
         };
         self.arm(next);
+        self.exit_when_done();
     }
 
     /// Unhandled time reminders whose reason went away, as when the due date
@@ -909,13 +1023,12 @@ impl Service {
     }
 }
 
-/// Tells a running window app to read the database again, without starting
-/// one.
 /// Titles are read one batch at a time, so voices never overlap.
 struct Speech {
     app: gio::Application,
     speaking: RefCell<Option<gio::ApplicationHoldGuard>>,
     queue: RefCell<Vec<String>>,
+    service: Weak<Service>,
 }
 
 impl Speech {
@@ -945,6 +1058,9 @@ impl Speech {
             let _ = process.wait_future().await;
             this.speaking.replace(None);
             this.start();
+            if let Some(service) = this.service.upgrade() {
+                service.exit_when_done();
+            }
         });
     }
 }
@@ -985,6 +1101,8 @@ fn quit_old_service() {
     });
 }
 
+/// Tells a running window app to read the database again, without starting
+/// one.
 fn refresh_window_app() {
     glib::spawn_future_local(async move {
         let Ok(connection) = gio::bus_get_future(gio::BusType::Session).await else {
@@ -1037,4 +1155,43 @@ fn forward_to_window_app(action: &'static str, task: i64) {
             log::warn!("Could not open the task in Tasku: {err}");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Exit, Work};
+
+    #[test]
+    fn exits_only_when_asked() {
+        assert_eq!(Work::default().exit(false, false), None);
+        assert_eq!(Work::default().exit(false, true), Some(Exit::Restart));
+        assert_eq!(Work::default().exit(true, false), Some(Exit::Quit));
+        assert_eq!(Work::default().exit(true, true), Some(Exit::Quit));
+    }
+
+    #[test]
+    fn any_work_delays_the_exit() {
+        let idle = Work::default();
+        for work in [
+            Work {
+                syncing: true,
+                ..idle
+            },
+            Work {
+                sync_waiting: true,
+                ..idle
+            },
+            Work {
+                speaking: true,
+                ..idle
+            },
+            Work {
+                editing: true,
+                ..idle
+            },
+        ] {
+            assert_eq!(work.exit(false, true), None, "{work:?}");
+            assert_eq!(work.exit(true, false), None, "{work:?}");
+        }
+    }
 }

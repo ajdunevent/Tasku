@@ -26,6 +26,7 @@ pub mod snooze;
 pub mod store;
 pub mod sync;
 pub mod tls;
+pub mod version;
 pub mod vtodo;
 pub mod wake_timer;
 pub mod waked;

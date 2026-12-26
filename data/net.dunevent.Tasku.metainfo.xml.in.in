@@ -55,6 +55,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.1.8" date="2026-12-25">
+      <description>
+        <p>The reminder service restarts sooner after an update, and finishes syncing or reading a reminder aloud first. Tasks due partway through a minute no longer remind twice.</p>
+      </description>
+    </release>
     <release version="0.1.7" date="2026-12-25">
       <description>
         <p>Software centers now show screenshots of Tasku.</p>

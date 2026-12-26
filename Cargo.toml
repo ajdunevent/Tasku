@@ -1,6 +1,6 @@
 [package]
 name = "tasku"
-version = "0.1.7"
+version = "0.1.8"
 authors = ["AJ <aj@dunevent.net>"]
 edition = "2024"
 rust-version = "1.89"
