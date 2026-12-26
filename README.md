@@ -60,6 +60,10 @@ Bugs and ideas are welcome in the
 If you would like to support the work,
 [donations](https://dunevent.net/donate) are appreciated.
 
+## AI Disclaimer
+
+This project has relied extensively on AI-assisted development, primarily Anthropic's Claude (various models), under human direction and manual testing.
+
 ## License
 
 GPL-3.0-or-later. List icons come from
