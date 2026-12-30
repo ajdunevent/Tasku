@@ -2,10 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 
 use crate::caldav::{Calendar, Client, Put};
-use crate::model::{Account, Alarm, Geofence, Place, Task, TaskList};
+use crate::model::{Account, Alarm, AlarmKind, Geofence, Place, Task, TaskList};
 use crate::store::{Remote, Store};
 use crate::tls::Trust;
 use crate::vtodo::{self, Fields};
@@ -232,6 +232,7 @@ impl Sync<'_> {
         };
         let mut fields = Fields::from_task(task, &tags, &alarms, parent_uid);
         fields.geo = db(geo_of(self.store, task.id))?;
+        fields.dismissed = db(self.store.dismissed(task.id))?;
         Ok(fields)
     }
 
@@ -307,7 +308,13 @@ impl Sync<'_> {
                 known.insert(href.clone(), state.etag.clone().unwrap_or_default());
                 continue;
             }
-            if state.is_dirty() && task.deleted.is_none() {
+            let edited = state.is_dirty()
+                && task.deleted.is_none()
+                && !match &state.vtodo {
+                    Some(base) => vtodo::only_reminders_handled(base, &self.fields_of(task)?),
+                    None => false,
+                };
+            if edited {
                 // Changed here, deleted there: sent again as new.
                 db(self.store.set_remote(task.id, None, None, None, 0))?;
             } else {
@@ -365,34 +372,47 @@ impl Sync<'_> {
                 }
             };
             let dirty = state.as_ref().is_some_and(Remote::is_dirty);
+            let base = state
+                .as_ref()
+                .and_then(|state| state.vtodo.as_deref())
+                .and_then(vtodo::read);
             let fields = match (&state, dirty) {
                 (Some(state), true) => {
                     let local =
                         vtodo::normalize(state.vtodo.as_deref(), &fields_from_store(store, &task)?);
-                    let base = state
-                        .vtodo
-                        .as_deref()
-                        .and_then(vtodo::read)
-                        .unwrap_or_else(|| remote.clone());
+                    let base = base.clone().unwrap_or_else(|| remote.clone());
                     vtodo::merge(&base, &local, &remote)
                 }
                 _ => remote.clone(),
             };
+            let kept = store.alarms_of(task.id)?;
+            let snooze = vtodo::merge_snooze(
+                base.and_then(|base| base.snooze),
+                vtodo::snooze_of(&kept),
+                remote.snooze,
+            )
+            .filter(|snooze| {
+                fields.completed.is_none() && fields.dismissed.is_none_or(|at| at < *snooze)
+            });
             apply_fields(&mut task, &fields);
+            if let Some(dismissed) = fields.dismissed {
+                task.reminder_last = task.reminder_last.max(Some(dismissed.min(Utc::now())));
+            }
             if task.id == 0 {
                 store.insert_task(&mut task)?;
             } else {
                 store.write_task(&task)?;
             }
             store.set_tags(task.id, &fields.tags)?;
-            let mut alarms: Vec<Alarm> = store
-                .alarms_of(task.id)?
+            let mut alarms: Vec<Alarm> = kept
                 .into_iter()
-                .filter(|alarm| !vtodo::syncs(alarm))
+                .filter(|alarm| matches!(alarm.kind, AlarmKind::Random(_)))
                 .collect();
             alarms.extend(fields.alarms.iter().copied());
+            alarms.extend(snooze.map(|time| Alarm::new(AlarmKind::Snooze(time))));
             store.set_alarms(task.id, &alarms)?;
             apply_geo(store, task.id, fields.geo, data)?;
+            apply_dismissal(store, task.id, fields.dismissed)?;
             let rev = store.remote_of(task.id)?.rev;
             let synced = if dirty {
                 state.as_ref().map_or(0, |state| state.synced_rev)
@@ -446,6 +466,7 @@ fn fields_from_store(store: &Store, task: &Task) -> rusqlite::Result<Fields> {
     };
     let mut fields = Fields::from_task(task, &tags, &alarms, parent_uid);
     fields.geo = geo_of(store, task.id)?;
+    fields.dismissed = store.dismissed(task.id)?;
     Ok(fields)
 }
 
@@ -491,6 +512,28 @@ fn apply_geo(
     store.write_geofence(task, Some(&geofence))
 }
 
+/// Clears a reminder that was already showing when it was dismissed elsewhere.
+/// The minute's leeway is for clocks that differ and for the Android app,
+/// which reminds up to a minute early.
+fn apply_dismissal(
+    store: &Store,
+    task: i64,
+    dismissed: Option<DateTime<Utc>>,
+) -> rusqlite::Result<()> {
+    let Some(dismissed) = dismissed else {
+        return Ok(());
+    };
+    store.set_dismissed(task, dismissed)?;
+    let shown = store
+        .notifications()?
+        .into_iter()
+        .find(|row| row.task_id == task);
+    if shown.is_some_and(|row| dismissed.timestamp() >= row.fired.timestamp().div_euclid(60) * 60) {
+        store.remove_notification(task)?;
+    }
+    Ok(())
+}
+
 fn apply_fields(task: &mut Task, fields: &Fields) {
     let reminders_moved = task.due != fields.due || task.start != fields.start;
     task.title = fields.title.clone();
@@ -520,7 +563,7 @@ fn apply_fields(task: &mut Task, fields: &Fields) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{AccountKind, AlarmKind, Priority, When};
+    use crate::model::{AccountKind, Priority, When};
 
     fn server() -> Option<(String, String, String)> {
         let url = std::env::var("TASKU_TEST_CALDAV").ok()?;
@@ -686,6 +729,103 @@ mod tests {
         b.sync();
         assert_eq!(b.list("Family").id, shared.id);
         assert_eq!(b.list("Family").icon, "family_restroom");
+    }
+
+    #[test]
+    #[ignore = "needs TASKU_TEST_CALDAV"]
+    fn devices_share_snoozes_and_dismissals() {
+        use crate::actions;
+        use chrono::{Duration, Timelike};
+
+        let Some(mut a) = Device::new() else { return };
+        let mut b = Device::new().unwrap();
+        let name = format!("Reminders {}", Utc::now().timestamp());
+        let list = a
+            .store
+            .add_list_in(Some(a.account.id), &name, "#33d17a")
+            .unwrap();
+        let now = Utc::now().with_nanosecond(0).unwrap();
+        for title in ["Dismiss", "Snooze", "Newer", "Gone", "Edited"] {
+            let mut task = Task::new(list, title);
+            task.due = Some(When::Time(now - Duration::minutes(10)));
+            a.store.insert_task(&mut task).unwrap();
+        }
+        a.sync();
+        b.sync();
+        let show = |device: &Device, at| {
+            for task in device.store.tasks().unwrap() {
+                device.store.add_notification(task.id, at, false).unwrap();
+            }
+        };
+        let showing = |device: &Device, title: &str| {
+            let id = device.task(title).unwrap().id;
+            let rows = device.store.notifications().unwrap();
+            rows.iter().any(|row| row.task_id == id)
+        };
+        let snoozed = |device: &Device, title: &str| {
+            let id = device.task(title).unwrap().id;
+            vtodo::snooze_of(&device.store.alarms_of(id).unwrap())
+        };
+        let id = |device: &Device, title: &str| device.task(title).unwrap().id;
+        show(&a, now - Duration::minutes(10));
+        show(&b, now - Duration::minutes(10));
+
+        let modified = b.task("Dismiss").unwrap().modified;
+        let (dismiss, snooze) = (id(&a, "Dismiss"), id(&a, "Snooze"));
+        actions::dismiss(&mut a.store, &[dismiss], now).unwrap();
+        actions::snooze(&mut a.store, snooze, 60, now).unwrap();
+        a.sync();
+        b.sync();
+        assert!(!showing(&b, "Dismiss"));
+        assert_eq!(b.task("Dismiss").unwrap().modified, modified);
+        assert_eq!(b.task("Dismiss").unwrap().reminder_last, Some(now));
+        assert!(!showing(&b, "Snooze"));
+        let hour = Some(now + Duration::minutes(60));
+        assert_eq!(snoozed(&b, "Snooze"), hour);
+
+        // Both snooze: the later one wins on both.
+        let on_b = id(&b, "Snooze");
+        actions::snooze(&mut a.store, snooze, 90, now).unwrap();
+        actions::snooze(&mut b.store, on_b, 120, now).unwrap();
+        a.sync();
+        b.sync();
+        a.sync();
+        let later = Some(now + Duration::minutes(120));
+        assert_eq!(snoozed(&a, "Snooze"), later);
+        assert_eq!(snoozed(&b, "Snooze"), later);
+
+        // Completing clears the snooze elsewhere.
+        actions::set_completed(&mut a.store, snooze, true, now).unwrap();
+        a.sync();
+        b.sync();
+        assert_eq!(snoozed(&b, "Snooze"), None);
+
+        // A reminder that came after the dismissal stays.
+        let newer = id(&a, "Newer");
+        actions::dismiss(&mut a.store, &[newer], now - Duration::minutes(5)).unwrap();
+        let on_b = id(&b, "Newer");
+        b.store.add_notification(on_b, now, false).unwrap();
+        a.sync();
+        b.sync();
+        assert!(showing(&b, "Newer"));
+
+        // Dismissing doesn't bring back a task deleted elsewhere. Editing does.
+        for title in ["Gone", "Edited"] {
+            let on_b = id(&b, title);
+            b.store.delete_task(on_b, now).unwrap();
+        }
+        b.sync();
+        let gone = id(&a, "Gone");
+        actions::dismiss(&mut a.store, &[gone], now).unwrap();
+        let mut edited = a.task("Edited").unwrap();
+        edited.notes = "Still needed".into();
+        a.store.update_task(&mut edited).unwrap();
+        a.sync();
+        assert!(a.task("Gone").is_none());
+        assert!(a.task("Edited").is_some());
+        b.sync();
+        assert!(b.task("Gone").is_none());
+        assert!(b.task("Edited").is_some());
     }
 
     #[test]

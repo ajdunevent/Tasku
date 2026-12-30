@@ -101,6 +101,7 @@ pub(super) fn without_window(f: impl FnOnce(&mut Store) -> tasku::store::Result<
         Err(err) => log::warn!("Could not open the task database: {err}"),
     }
     service_link::reload();
+    service_link::sync_soon();
 }
 
 fn task_action(app: &adw::Application, name: &str, f: impl Fn(&adw::Application, i64) + 'static) {
@@ -195,7 +196,7 @@ fn startup(app: &adw::Application) {
         app.withdraw_notification(&notify::id(id));
         match current_window() {
             Some(window) => window.dismiss_reminders(&[id]),
-            None => without_window(|store| actions::dismiss(store, &[id])),
+            None => without_window(|store| actions::dismiss(store, &[id], Utc::now())),
         }
     });
 }

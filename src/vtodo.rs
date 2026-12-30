@@ -11,6 +11,8 @@ const PRODID: &str = "-//Tasku//Tasku//EN";
 const SORT_ORDER: &str = "X-APPLE-SORT-ORDER";
 const DISCREET_TITLE: &str = "X-TASKU-DISCREET-TITLE";
 const HIDE_SUBTASKS: &str = "X-OC-HIDESUBTASKS";
+const LAST_ACK: &str = "X-MOZ-LASTACK";
+const SNOOZE_TIME: &str = "X-MOZ-SNOOZE-TIME";
 
 /// The synced fields of a task.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -33,6 +35,8 @@ pub struct Fields {
     pub alarms: Vec<Alarm>,
     /// Latitude and longitude.
     pub geo: Option<(f64, f64)>,
+    pub dismissed: Option<DateTime<Utc>>,
+    pub snooze: Option<DateTime<Utc>>,
 }
 
 impl Fields {
@@ -60,6 +64,8 @@ impl Fields {
             collapsed: task.collapsed,
             alarms: alarms.iter().copied().filter(syncs).collect(),
             geo: None,
+            dismissed: None,
+            snooze: snooze_of(alarms),
         }
     }
 }
@@ -76,7 +82,18 @@ fn format_geo((latitude, longitude): (f64, f64)) -> String {
     format!("{latitude:.6};{longitude:.6}")
 }
 
-/// Random reminders and snoozes stay on the device.
+pub fn snooze_of(alarms: &[Alarm]) -> Option<DateTime<Utc>> {
+    alarms
+        .iter()
+        .filter_map(|alarm| match alarm.kind {
+            AlarmKind::Snooze(time) => Some(time),
+            _ => None,
+        })
+        .max()
+}
+
+/// Whether it is sent as a `VALARM`. A snooze has its own property, and random
+/// reminders stay on the device.
 pub fn syncs(alarm: &Alarm) -> bool {
     !matches!(alarm.kind, AlarmKind::Random(_) | AlarmKind::Snooze(_))
 }
@@ -360,6 +377,10 @@ pub fn read(text: &str) -> Option<Fields> {
             .is_some_and(|p| p.value.trim() == "1"),
         alarms: todo.children.iter().filter_map(read_alarm).collect(),
         geo: todo.prop("GEO").and_then(|p| parse_geo(&p.value)),
+        dismissed: todo.prop(LAST_ACK).and_then(|p| parse_utc(p.value.trim())),
+        snooze: todo
+            .prop(SNOOZE_TIME)
+            .and_then(|p| parse_utc(p.value.trim())),
     })
 }
 
@@ -499,6 +520,21 @@ pub fn write(base: Option<&str>, fields: &Fields, now: DateTime<Utc>) -> String 
         fields.geo.map(|geo| Property::new("GEO", format_geo(geo))),
     );
 
+    let previous_ack = todo.prop(LAST_ACK).and_then(|p| parse_utc(p.value.trim()));
+    if let Some(dismissed) = fields.dismissed.max(previous_ack) {
+        todo.set(
+            LAST_ACK,
+            Some(Property::new(LAST_ACK, format_utc(dismissed))),
+        );
+    }
+    todo.set(
+        SNOOZE_TIME,
+        fields
+            .snooze
+            .filter(|snooze| *snooze > now)
+            .map(|snooze| Property::new(SNOOZE_TIME, format_utc(snooze))),
+    );
+
     todo.children
         .retain(|c| c.name != "VALARM" || read_alarm(c).is_none());
     todo.children
@@ -560,7 +596,37 @@ pub fn merge(base: &Fields, local: &Fields, remote: &Fields) -> Fields {
         collapsed: pick(&base.collapsed, &local.collapsed, &remote.collapsed),
         alarms: pick(&base.alarms, &local.alarms, &remote.alarms),
         geo: pick(&base.geo, &local.geo, &remote.geo),
+        dismissed: local.dismissed.max(remote.dismissed),
+        snooze: merge_snooze(base.snooze, local.snooze, remote.snooze),
     }
+}
+
+/// The later of the snoozes that neither side has cleared since `base`. One
+/// that already fired here is missing locally, so it doesn't come back.
+pub fn merge_snooze(
+    base: Option<DateTime<Utc>>,
+    local: Option<DateTime<Utc>>,
+    remote: Option<DateTime<Utc>>,
+) -> Option<DateTime<Utc>> {
+    let cleared = |time: &DateTime<Utc>| base == Some(*time) && local != remote;
+    [local, remote]
+        .into_iter()
+        .flatten()
+        .filter(|time| !cleared(time))
+        .max()
+}
+
+/// Whether `local` differs from the server copy `base` in nothing but
+/// dismissing or snoozing.
+pub fn only_reminders_handled(base: &str, local: &Fields) -> bool {
+    let plain = |mut fields: Fields| {
+        fields.dismissed = None;
+        fields.snooze = None;
+        fields.created = None;
+        fields.modified = None;
+        fields
+    };
+    read(base).is_some_and(|server| plain(server) == plain(normalize(Some(base), local)))
 }
 
 /// Local fields as they would read back from the server, so comparing with a
@@ -611,7 +677,53 @@ mod tests {
                 )),
             ],
             geo: Some((36.372854, -94.208817)),
+            dismissed: None,
+            snooze: None,
         }
+    }
+
+    #[test]
+    fn snooze_and_dismissal_round_trip() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 20, 9, 0, 0).unwrap();
+        let mut fields = sample();
+        fields.dismissed = Some(now);
+        fields.snooze = Some(now + Duration::hours(1));
+        let text = write(None, &fields, now);
+        assert!(text.contains("X-MOZ-LASTACK:20261220T090000Z"));
+        assert!(text.contains("X-MOZ-SNOOZE-TIME:20261220T100000Z"));
+        assert_eq!(read(&text), Some(fields.clone()));
+
+        // An older dismissal doesn't replace a newer one, and a snooze that
+        // has passed isn't sent.
+        fields.dismissed = Some(now - Duration::hours(1));
+        let again = write(Some(&text), &fields, now + Duration::hours(2));
+        assert!(again.contains("X-MOZ-LASTACK:20261220T090000Z"));
+        assert!(!again.contains("X-MOZ-SNOOZE-TIME"));
+    }
+
+    #[test]
+    fn snoozes_merge_like_other_reminders() {
+        let at = |hour| Some(Utc.with_ymd_and_hms(2026, 12, 20, hour, 0, 0).unwrap());
+        assert_eq!(merge_snooze(None, None, at(9)), at(9));
+        assert_eq!(merge_snooze(None, at(9), None), at(9));
+        assert_eq!(merge_snooze(at(9), at(9), at(9)), at(9));
+        assert_eq!(merge_snooze(at(9), None, at(9)), None);
+        assert_eq!(merge_snooze(at(9), at(9), None), None);
+        assert_eq!(merge_snooze(at(9), at(9), at(11)), at(11));
+        assert_eq!(merge_snooze(at(9), at(10), at(11)), at(11));
+        assert_eq!(merge_snooze(at(9), None, at(11)), at(11));
+    }
+
+    #[test]
+    fn handling_a_reminder_is_not_an_edit() {
+        let now = Utc::now();
+        let base = write(None, &sample(), now);
+        let mut local = sample();
+        local.dismissed = Some(now);
+        local.snooze = Some(now + Duration::hours(1));
+        assert!(only_reminders_handled(&base, &local));
+        local.title = "Buy oat milk".into();
+        assert!(!only_reminders_handled(&base, &local));
     }
 
     #[test]

@@ -25,6 +25,7 @@ pub mod settings;
 pub mod snooze;
 pub mod store;
 pub mod sync;
+pub mod sync_times;
 pub mod tls;
 pub mod version;
 pub mod vtodo;

@@ -407,7 +407,7 @@
       <range min="0" max="1440"/>
       <default>60</default>
       <summary>Minutes between syncs</summary>
-      <description>0 syncs only after changes and when Tasku opens.</description>
+      <description>0 syncs only on reminders, on changes, and when Tasku opens.</description>
     </key>
     <key name="run-in-background" type="b">
       <default>true</default>

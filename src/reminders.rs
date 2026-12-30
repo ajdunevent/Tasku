@@ -103,6 +103,8 @@ pub fn adjust_for_quiet_hours(time: DateTime<Utc>, settings: &ReminderSettings) 
 pub struct Plan {
     pub fire: Vec<i64>,
     pub next: Option<DateTime<Utc>>,
+    /// Tasks with a reminder still to come, and when.
+    pub coming: Vec<(i64, DateTime<Utc>)>,
 }
 
 /// Whether a fired time reminder still has a reason: one of the task's
@@ -128,15 +130,14 @@ pub fn plan(
     settings: &ReminderSettings,
     now: DateTime<Utc>,
 ) -> Plan {
-    if in_quiet_hours(now, settings) {
-        return Plan {
-            fire: Vec::new(),
-            next: Some(adjust_for_quiet_hours(now, settings)),
-        };
-    }
-    let mut plan = Plan::default();
-    let mut consider = |time: DateTime<Utc>| {
+    let quiet = in_quiet_hours(now, settings);
+    let mut plan = Plan {
+        next: quiet.then(|| adjust_for_quiet_hours(now, settings)),
+        ..Plan::default()
+    };
+    let mut consider = |task: &Task, time: DateTime<Utc>| {
         let time = adjust_for_quiet_hours(time, settings);
+        plan.coming.push((task.id, time));
         if plan.next.is_none_or(|next| time < next) {
             plan.next = Some(time);
         }
@@ -158,11 +159,15 @@ pub fn plan(
             .map(|(time, _)| *time)
             .max();
         if let Some(snooze) = snooze {
-            consider(snooze);
+            consider(task, snooze);
             continue;
         }
         if triggers.iter().any(|(time, _)| *time <= now) {
-            plan.fire.push(task.id);
+            if quiet {
+                consider(task, now);
+            } else {
+                plan.fire.push(task.id);
+            }
         }
         if let Some(later) = triggers
             .iter()
@@ -170,7 +175,7 @@ pub fn plan(
             .map(|(time, _)| *time)
             .min()
         {
-            consider(later);
+            consider(task, later);
         }
     }
     plan
@@ -323,11 +328,36 @@ mod tests {
         assert!(early.fire.is_empty());
         assert_eq!(early.next, Some(due));
         assert_eq!(plan(&[task.clone()], &alarms, &settings, due).fire, vec![7]);
+        assert_eq!(early.coming, vec![(7, due)]);
         task.reminder_last = Some(due);
         assert_eq!(
             plan(&[task], &alarms, &settings, due + Duration::seconds(1)),
             Plan::default()
         );
+    }
+
+    #[test]
+    fn quiet_hours_hold_what_is_due_until_they_end() {
+        let settings = ReminderSettings {
+            quiet_hours: Some((
+                NaiveTime::from_hms_opt(22, 0, 0).unwrap(),
+                NaiveTime::from_hms_opt(7, 0, 0).unwrap(),
+            )),
+            ..Default::default()
+        };
+        let task = task_due(When::Time(local(2026, 12, 20, 23, 0)));
+        let alarms = HashMap::from([(7, vec![Alarm::when_due()])]);
+        let end = local(2026, 12, 21, 7, 0);
+        let held = plan(
+            std::slice::from_ref(&task),
+            &alarms,
+            &settings,
+            local(2026, 12, 20, 23, 30),
+        );
+        assert!(held.fire.is_empty());
+        assert_eq!(held.next, Some(end));
+        assert_eq!(held.coming, vec![(7, end)]);
+        assert_eq!(plan(&[task], &alarms, &settings, end).fire, vec![7]);
     }
 
     #[test]

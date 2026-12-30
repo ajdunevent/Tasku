@@ -1,4 +1,4 @@
-//! Syncs every account once and exits. `tasku-service` starts it, so the
+//! Syncs every account once, or each `--account ID` given, and exits. `tasku-service` starts it, so the
 //! network code and its memory never stay resident.
 
 use std::os::fd::AsRawFd;
@@ -13,10 +13,12 @@ use tasku::{goa, secrets, sync};
 
 fn main() -> std::process::ExitCode {
     tasku::init_logging();
-    let only: Option<i64> = std::env::args()
-        .skip_while(|arg| arg != "--account")
-        .nth(1)
-        .and_then(|id| id.parse().ok());
+    let args: Vec<String> = std::env::args().collect();
+    let only: Vec<i64> = args
+        .windows(2)
+        .filter(|pair| pair[0] == "--account")
+        .filter_map(|pair| pair[1].parse().ok())
+        .collect();
 
     let dir = glib::user_data_dir().join("tasku");
     let _ = std::fs::create_dir_all(&dir);
@@ -39,7 +41,10 @@ fn main() -> std::process::ExitCode {
     let context = glib::MainContext::default();
     rename_goa_accounts(&store, &context);
     let accounts = store.accounts().unwrap_or_default();
-    for account in accounts.iter().filter(|a| only.is_none_or(|id| id == a.id)) {
+    for account in accounts
+        .iter()
+        .filter(|a| only.is_empty() || only.contains(&a.id))
+    {
         let credentials = match account.kind {
             AccountKind::Goa => context
                 .block_on(goa::credentials(&account.goa_id))

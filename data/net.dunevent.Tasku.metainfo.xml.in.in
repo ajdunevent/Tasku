@@ -55,6 +55,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.1.9" date="2026-12-30">
+      <description>
+        <p>Snoozing or dismissing a reminder now syncs to your other devices, including the Tasks.org Android app. Tasku also syncs just before a reminder and while one is showing, so it can skip or clear what you handled elsewhere. Tasks completed from the reminder view on Phosh sync right away, and duplicating a task keeps its discreet title.</p>
+      </description>
+    </release>
     <release version="0.1.8" date="2026-12-25">
       <description>
         <p>The reminder service restarts sooner after an update, and finishes syncing or reading a reminder aloud first. Tasks due partway through a minute no longer remind twice.</p>

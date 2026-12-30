@@ -1342,7 +1342,7 @@ impl Window {
     }
 
     pub fn dismiss_reminders(&self, ids: &[i64]) {
-        if let Err(err) = actions::dismiss(&mut self.store.borrow_mut(), ids) {
+        if let Err(err) = actions::dismiss(&mut self.store.borrow_mut(), ids, Utc::now()) {
             log::warn!("Could not dismiss: {err}");
         }
         if let [id] = ids {

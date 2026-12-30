@@ -70,7 +70,7 @@ impl Handler for PopupHandler {
 
     fn dismiss(&self, id: i64) {
         if let Some(popup) = self.0.upgrade() {
-            without_window(|store| actions::dismiss(store, &[id]));
+            without_window(|store| actions::dismiss(store, &[id], Utc::now()));
             popup.handled(id);
         }
     }

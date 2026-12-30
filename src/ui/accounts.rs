@@ -316,7 +316,7 @@ pub fn page(window: &Rc<Window>) -> adw::PreferencesPage {
     let interval = adw::SpinRow::builder()
         .title(gettext("Sync Every"))
         .subtitle(gettext(
-            "Minutes. At 0, Tasku syncs after changes and when it opens.",
+            "Minutes. At 0, Tasku syncs only on reminders, changes, and opening.",
         ))
         .adjustment(&gtk::Adjustment::new(60.0, 0.0, 1440.0, 15.0, 60.0, 0.0))
         .build();

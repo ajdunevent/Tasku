@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
+use std::ffi::OsStr;
 use std::path::Path;
 use std::rc::{Rc, Weak};
 
@@ -13,6 +14,7 @@ use crate::model::{Place, Task};
 use crate::notify::{self, action as notify_action};
 use crate::reminders::{self, ReminderSettings};
 use crate::store::Store;
+use crate::sync_times::{SyncTimes, sync_times};
 use crate::wake_timer::WallClockTimer;
 use crate::{actions, background, dates, settings, waked};
 
@@ -98,6 +100,25 @@ struct Work {
     editing: bool,
 }
 
+/// The accounts to sync.
+#[derive(Debug, Clone)]
+enum Scope {
+    All,
+    Only(BTreeSet<i64>),
+}
+
+impl Scope {
+    fn and(self, other: Scope) -> Scope {
+        match (self, other) {
+            (Scope::Only(mut ids), Scope::Only(more)) => {
+                ids.extend(more);
+                Scope::Only(ids)
+            }
+            _ => Scope::All,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Exit {
     Quit,
@@ -128,7 +149,10 @@ pub struct Service {
     hold: RefCell<Option<gio::ApplicationHoldGuard>>,
     next: Cell<Option<DateTime<Utc>>>,
     syncing: Cell<bool>,
-    sync_again: Cell<bool>,
+    sync_next: RefCell<Option<Scope>>,
+    /// When all accounts, and when single ones, last began to sync.
+    synced: Cell<DateTime<Utc>>,
+    synced_accounts: RefCell<HashMap<i64, DateTime<Utc>>>,
     sync_soon: RefCell<Option<glib::SourceId>>,
     sync_timer: RefCell<Option<glib::SourceId>>,
     shown: RefCell<BTreeSet<i64>>,
@@ -167,7 +191,9 @@ impl Service {
             hold: RefCell::default(),
             next: Cell::new(None),
             syncing: Cell::new(false),
-            sync_again: Cell::new(false),
+            sync_next: RefCell::default(),
+            synced: Cell::new(Utc::now()),
+            synced_accounts: RefCell::default(),
             sync_soon: RefCell::default(),
             sync_timer: RefCell::default(),
             shown: RefCell::default(),
@@ -323,7 +349,7 @@ impl Service {
     fn work(&self) -> Work {
         Work {
             syncing: self.syncing.get(),
-            sync_waiting: self.sync_again.get() || self.sync_soon.borrow().is_some(),
+            sync_waiting: self.sync_next.borrow().is_some() || self.sync_soon.borrow().is_some(),
             speaking: self.speech.speaking.borrow().is_some(),
             editing: !self.holds.borrow().is_empty(),
         }
@@ -532,10 +558,13 @@ impl Service {
             Some(id),
             Box::new(|this, value| {
                 if let Some(task) = value.and_then(|v| v.get::<i64>()) {
-                    if let Err(err) = actions::dismiss(&mut this.store.borrow_mut(), &[task]) {
+                    if let Err(err) =
+                        actions::dismiss(&mut this.store.borrow_mut(), &[task], Utc::now())
+                    {
                         log::warn!("Could not dismiss task {task}: {err}");
                     }
                     this.check();
+                    this.sync_soon();
                     refresh_window_app();
                 }
             }),
@@ -625,27 +654,46 @@ impl Service {
         self.sync_soon.replace(Some(source));
     }
 
-    /// Runs `tasku-sync` in its own process, so none of its memory stays here.
     fn sync(self: &Rc<Self>) {
-        if self.syncing.get() {
-            self.sync_again.set(true);
-            return;
+        if self.has_accounts() {
+            self.sync_scope(Scope::All);
         }
-        if !self.has_accounts() {
+    }
+
+    /// Runs `tasku-sync` in its own process, so none of its memory stays here.
+    fn sync_scope(self: &Rc<Self>, scope: Scope) {
+        let mut args = vec![];
+        match &scope {
+            Scope::All => self.synced.set(Utc::now()),
+            Scope::Only(ids) => {
+                for id in ids {
+                    self.synced_accounts.borrow_mut().insert(*id, Utc::now());
+                    args.extend(["--account".to_owned(), id.to_string()]);
+                }
+            }
+        }
+        if self.syncing.get() {
+            let waiting = self.sync_next.take();
+            self.sync_next.replace(Some(match waiting {
+                Some(waiting) => waiting.and(scope),
+                None => scope,
+            }));
             return;
         }
         let program = std::env::current_exe()
             .ok()
             .and_then(|exe| exe.parent().map(|dir| dir.join("tasku-sync")))
             .unwrap_or_else(|| "tasku-sync".into());
-        let process =
-            match gio::Subprocess::newv(&[program.as_os_str()], gio::SubprocessFlags::NONE) {
-                Ok(process) => process,
-                Err(err) => {
-                    log::warn!("Could not start tasku-sync: {err}");
-                    return;
-                }
-            };
+        log::debug!("Syncing {scope:?}");
+        let mut command = vec![program.as_os_str()];
+        command.extend(args.iter().map(OsStr::new));
+        let process = match gio::Subprocess::newv(&command, gio::SubprocessFlags::NONE) {
+            Ok(process) => process,
+            Err(err) => {
+                log::warn!("Could not start tasku-sync: {err}");
+                return;
+            }
+        };
         self.syncing.set(true);
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
@@ -655,8 +703,9 @@ impl Service {
             this.check();
             this.apply_eds();
             refresh_window_app();
-            if this.sync_again.replace(false) {
-                this.sync();
+            let waiting = this.sync_next.take();
+            if let Some(scope) = waiting {
+                this.sync_scope(scope);
             }
             this.exit_when_done();
         });
@@ -827,7 +876,7 @@ impl Service {
 
     /// The first clear fix for a place only records the side, as Tasks.org
     /// does not fire for where the phone already is.
-    fn located(&self, fix: Fix) {
+    fn located(self: &Rc<Self>, fix: Fix) {
         let mut crossed: Vec<(i64, bool)> = Vec::new();
         for place in self.tracked.borrow().iter() {
             let distance = place.distance_to(fix.latitude, fix.longitude);
@@ -889,6 +938,17 @@ impl Service {
         if !fired.is_empty() {
             self.show_notifications(&fired);
             refresh_window_app();
+            let tasks: Vec<Task> = {
+                let store = self.store.borrow();
+                fired
+                    .iter()
+                    .filter_map(|id| store.task(*id).ok().flatten())
+                    .collect()
+            };
+            let accounts: BTreeSet<i64> = self.accounts_of(&tasks).into_values().collect();
+            if !accounts.is_empty() {
+                self.sync_scope(Scope::Only(accounts));
+            }
         }
     }
 
@@ -938,8 +998,8 @@ impl Service {
         self.show_notifications(&plan.fire);
         self.update_tracking(&tasks);
         self.show_timers(&tasks);
-        let next = if plan.fire.is_empty() {
-            plan.next
+        let plan = if plan.fire.is_empty() {
+            plan
         } else {
             // Firing moved the tasks' last reminder, which changes their next one.
             let tasks: Vec<Task> = self
@@ -950,15 +1010,64 @@ impl Service {
                 .into_iter()
                 .filter(|task| !held.contains(&task.id))
                 .collect();
-            reminders::plan(&tasks, &alarms, &settings, now).next
+            reminders::plan(&tasks, &alarms, &settings, now)
         };
+        let sync = self.sync_for_reminders(&tasks, &plan.coming, now);
         let hold_ends = self.holds.borrow().values().min().copied();
-        let next = match (next, hold_ends) {
+        let next = match (plan.next, hold_ends) {
             (Some(next), Some(end)) => Some(next.min(end)),
             (next, end) => next.or(end),
         };
-        self.arm(next);
+        self.arm(next, &sync);
         self.exit_when_done();
+    }
+
+    /// Syncs the accounts whose reminders are about to fire or still show.
+    fn sync_for_reminders(
+        self: &Rc<Self>,
+        tasks: &[Task],
+        coming: &[(i64, DateTime<Utc>)],
+        now: DateTime<Utc>,
+    ) -> SyncTimes {
+        let accounts = self.accounts_of(tasks);
+        if accounts.is_empty() {
+            return SyncTimes::default();
+        }
+        let of_account = |(task, time): (i64, DateTime<Utc>)| Some((*accounts.get(&task)?, time));
+        let showing: Vec<_> = self
+            .store
+            .borrow()
+            .notifications()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|row| of_account((row.task_id, row.fired)))
+            .collect();
+        let coming: Vec<_> = coming.iter().copied().filter_map(of_account).collect();
+        let last = |account: i64| {
+            let single = self.synced_accounts.borrow().get(&account).copied();
+            single.map_or(self.synced.get(), |single| single.max(self.synced.get()))
+        };
+        let times = sync_times(&coming, &showing, last, now);
+        if !times.due.is_empty() {
+            self.sync_scope(Scope::Only(times.due.clone()));
+        }
+        times
+    }
+
+    /// The account of each task that is in a synced list.
+    fn accounts_of(&self, tasks: &[Task]) -> HashMap<i64, i64> {
+        let lists: HashMap<i64, i64> = self
+            .store
+            .borrow()
+            .lists()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|list| Some((list.id, list.account_id?)))
+            .collect();
+        tasks
+            .iter()
+            .filter_map(|task| Some((task.id, *lists.get(&task.list_id)?)))
+            .collect()
     }
 
     /// Unhandled time reminders whose reason went away, as when the due date
@@ -987,10 +1096,13 @@ impl Service {
         }
     }
 
-    fn arm(&self, next: Option<DateTime<Utc>>) {
+    fn arm(&self, next: Option<DateTime<Utc>>, sync: &SyncTimes) {
+        let earliest = |times: &[Option<DateTime<Utc>>]| times.iter().flatten().min().copied();
+        let wake_at = earliest(&[next, sync.next_before_reminder]);
+        let timer_at = earliest(&[wake_at, sync.next_while_showing]);
         self.next.set(next);
         if let Some(timer) = self.timer.borrow().as_ref() {
-            let result = match next {
+            let result = match timer_at {
                 Some(next) => timer.arm(next),
                 None => timer.disarm(),
             };
@@ -1000,12 +1112,12 @@ impl Service {
         }
         let wake = self.settings.boolean("wake-for-reminders");
         glib::spawn_future_local(async move {
-            match next {
-                Some(next) if wake => waked::update(next.timestamp()).await,
+            match wake_at {
+                Some(wake_at) if wake => waked::update(wake_at.timestamp()).await,
                 _ => waked::remove().await,
             }
         });
-        log::debug!("Next reminder: {next:?}");
+        log::debug!("Next reminder: {next:?}, timer: {timer_at:?}");
         if background::is_flatpak() {
             let status = match next {
                 Some(next) => gettext("Next reminder {when}").replace(

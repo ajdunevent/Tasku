@@ -160,6 +160,8 @@ pub fn snooze_until(
             store.clear_snoozes(id)?;
             store.add_alarm(id, &Alarm::new(AlarmKind::Snooze(at)))?;
             store.remove_notification(id)?;
+            store.set_dismissed(id, now)?;
+            store.touch(id)?;
             if let Some(mut task) = store.task(id)? {
                 task.reminder_last = Some(now);
                 store.write_task(&task)?;
@@ -281,6 +283,7 @@ fn clone_task(
     now: DateTime<Utc>,
 ) -> Result<i64> {
     let mut copy = Task::new(task.list_id, &task.title);
+    copy.discreet_title = task.discreet_title.clone();
     copy.notes = task.notes.clone();
     copy.priority = task.priority;
     copy.due = task.due;
@@ -324,10 +327,13 @@ fn clone_task(
     Ok(id)
 }
 
-pub fn dismiss(store: &mut Store, ids: &[i64]) -> Result<()> {
+pub fn dismiss(store: &mut Store, ids: &[i64], now: DateTime<Utc>) -> Result<()> {
     store.transaction(|store| {
         for &id in ids {
-            store.remove_notification(id)?;
+            if store.remove_notification(id)? {
+                store.set_dismissed(id, now)?;
+                store.touch(id)?;
+            }
         }
         Ok(())
     })
@@ -482,8 +488,46 @@ mod tests {
         assert!(left(&store).is_empty());
 
         store.add_notification(ids[2], now, false).unwrap();
-        dismiss(&mut store, &[ids[2]]).unwrap();
+        dismiss(&mut store, &[ids[2]], now).unwrap();
         assert!(left(&store).is_empty());
+    }
+
+    #[test]
+    fn handling_a_reminder_is_sent_without_changing_the_task() {
+        let (mut store, list) = store_with_list();
+        let mut task = Task::new(list, "Call");
+        store.insert_task(&mut task).unwrap();
+        let modified = store.task(task.id).unwrap().unwrap().modified;
+        let rev = |store: &Store| store.remote_of(task.id).unwrap().rev;
+        let now = Utc::now().with_nanosecond(0).unwrap();
+
+        let before = rev(&store);
+        dismiss(&mut store, &[task.id], now).unwrap();
+        assert_eq!(rev(&store), before);
+        assert_eq!(store.dismissed(task.id).unwrap(), None);
+
+        store.add_notification(task.id, now, false).unwrap();
+        dismiss(&mut store, &[task.id], now).unwrap();
+        assert!(rev(&store) > before);
+        assert_eq!(store.dismissed(task.id).unwrap(), Some(now));
+
+        let later = now + Duration::minutes(5);
+        snooze(&mut store, task.id, 10, later).unwrap();
+        assert_eq!(store.dismissed(task.id).unwrap(), Some(later));
+        store.set_dismissed(task.id, now).unwrap();
+        assert_eq!(store.dismissed(task.id).unwrap(), Some(later));
+        assert_eq!(store.task(task.id).unwrap().unwrap().modified, modified);
+    }
+
+    #[test]
+    fn a_duplicate_keeps_the_discreet_title() {
+        let (mut store, list) = store_with_list();
+        let mut task = Task::new(list, "Consult divorce attorney");
+        task.discreet_title = "Schedule a meeting".into();
+        store.insert_task(&mut task).unwrap();
+        let undo = duplicate(&mut store, &[task.id], false, Utc::now()).unwrap();
+        let copy = store.task(undo.created[0]).unwrap().unwrap();
+        assert_eq!(copy.discreet_title, "Schedule a meeting");
     }
 
     #[test]

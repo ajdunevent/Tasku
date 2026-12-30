@@ -12,7 +12,7 @@ use crate::model::{
 
 pub type Result<T> = rusqlite::Result<T>;
 
-const SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = 11;
 
 const MIGRATION_3: &str = "
 CREATE TABLE notifications (
@@ -72,6 +72,10 @@ CREATE TABLE attachments (
 
 const MIGRATION_6: &str = "
 ALTER TABLE notifications ADD COLUMN location INTEGER NOT NULL DEFAULT 0;
+";
+
+const MIGRATION_11: &str = "
+ALTER TABLE tasks ADD COLUMN reminder_dismissed INTEGER;
 ";
 
 const MIGRATION_10: &str = "
@@ -290,6 +294,9 @@ impl Store {
         }
         if version < 10 {
             self.conn.execute_batch(MIGRATION_10)?;
+        }
+        if version < 11 {
+            self.conn.execute_batch(MIGRATION_11)?;
         }
         if version < SCHEMA_VERSION {
             self.conn
@@ -742,6 +749,28 @@ impl Store {
             params![task_id],
         )?;
         Ok(removed > 0)
+    }
+
+    /// When a reminder was last dismissed or snoozed, on any device. Kept out
+    /// of `Task` so that saving an older copy can't undo it.
+    pub fn dismissed(&self, task_id: i64) -> Result<Option<DateTime<Utc>>> {
+        self.conn
+            .query_row(
+                "SELECT reminder_dismissed FROM tasks WHERE id = ?1",
+                params![task_id],
+                |row| row.get(0),
+            )
+            .map(time)
+    }
+
+    /// Only ever moves forward.
+    pub fn set_dismissed(&self, task_id: i64, at: DateTime<Utc>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE tasks SET reminder_dismissed = ?2 \
+             WHERE id = ?1 AND (reminder_dismissed IS NULL OR reminder_dismissed < ?2)",
+            params![task_id, at.timestamp()],
+        )?;
+        Ok(())
     }
 
     pub fn prune_notifications(&self) -> Result<usize> {
